@@ -212,6 +212,11 @@ class Person extends VersionedRecord implements IPerson
             'qualifiers' => ['accountlevel', 'account', 'level'],
             'points' => 2,
             'sql' => 'AccountLevel IN ("%s")'
+        ],
+        'Email' => [
+            'qualifiers' => ['any', 'email'],
+            'points' => 2,
+            'callback' => 'getEmailConditions'
         ]
     ];
 
@@ -486,6 +491,24 @@ class Person extends VersionedRecord implements IPerson
         }
 
         return static::getTableAlias() . '.ID IN (' . implode(',', $relatedIds) . ')';
+    }
+
+    public static function getEmailConditions($term, $matchedCondition)
+    {
+        // email addresses are enumerable only by staff, like PrimaryEmail
+        $Session = $GLOBALS['Session'] ?? null;
+
+        if ($Session === null || !$Session->hasAccountLevel('Staff')) {
+            return 'FALSE';
+        }
+
+        return sprintf(
+            '%s.ID IN (SELECT EmailPoint.PersonID FROM `%s` EmailPoint WHERE EmailPoint.Class = "%s" AND EmailPoint.Data LIKE "%%%s%%")',
+            static::getTableAlias(),
+            ContactPoint\Email::$tableName,
+            DB::escape(ContactPoint\Email::class),
+            DB::escape($term)
+        );
     }
 
     public function getGroupIDs()
