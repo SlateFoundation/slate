@@ -1,0 +1,95 @@
+---
+status: in-progress
+depends: []
+specs:
+  - specs/behaviors/public-page-listings.md
+---
+
+# Plan: Bounded public listings and cached lookups for one small instance
+
+## Scope
+
+A site should run on one small instance, with a typical page needing one or
+two live SQL queries. Profiling a local container with made-up data found
+the person page at 836 queries (it rendered every post by the author), the
+section page at 126, the blog index at 163, and the sections directory at
+1,524 queries for 207 sections; at about 3,500 sections the directory ran
+out of its 256 MB memory, because it loaded every enrolled student's record
+to count them.
+
+In:
+
+- the sections directory: current term by default, pages of 100, grouped
+  order, one grouped query for student counts, teachers and the other
+  per-row records loaded for the whole page;
+- the profile page: the ten most recent posts and a link to the rest;
+- the post lists on profile and section pages: what each post renders
+  loaded for the whole list;
+- `Section::getTitle()` computed once per section per request, and the
+  advisee counts it orders teachers by cached;
+- the shared record cache switched on for `Section`, `Course`, `Term`,
+  `Location`, `Schedule` and `Department`;
+- the "closest term" ID caches scoped to the day, with a TTL.
+
+Out: the framework pieces (write generations in `emergence/php-core`; the
+per-request row cache, `prefetchRelated()`, content and tag caching, the
+navigation's tag items and the APCu runtime in skeleton-v3) ship in their
+own repositories. This plan only calls them where they exist
+(`method_exists`), so it is safe to merge first.
+
+## Implements
+
+- `specs/behaviors/public-page-listings.md`: all of it.
+
+## Approach
+
+- `SectionsRequestHandler::handleBrowseRequest()` applies the directory
+  defaults only when the response mode is HTML: `term` set to the closest
+  term's handle when the request has no `term` key at all, `limit` 100 when
+  the request has none, and an order by department title, course title and
+  code when it gives no `sort`. `respond()` then calls
+  `Section::prefetchForListing()` and `Section::primeActiveStudentsCounts()`
+  for the listed sections (HTML, print and PDF). The template reads
+  `$Section->getActiveStudentsCount()` and shows `pagingLinks` with "Show
+  All".
+- `Section::primeActiveStudentsCounts()` runs one `GROUP BY` over
+  participants joined to people with the `ActiveStudents` conditions;
+  `getActiveStudentsCount()` falls back to one `COUNT` for a section that
+  was not primed.
+- `Section::getTitle()` keeps computed titles in a per-request map by
+  section ID, keyed on course, schedule and the write generation of the
+  tables the title reads. `getAdviseeCounts()` keeps the advisee counts for
+  the request and, keyed on the people table's write generation, in the
+  shared cache for five minutes.
+- `PeopleRequestHandler::getProfileBlogPosts()` fetches eleven posts to
+  know whether there are more, keeps ten, and prefetches what they render.
+- Each opted-in model declares its own `public static $useCache = true;`.
+  The framework keys cached rows by the table's write generation, so saves,
+  deletes and raw SQL through the instance (including `NestingBehavior`'s
+  `Left`/`Right` rewrites on terms and locations) retire them at once.
+  `Person` is left out on purpose (see the spec).
+
+## Validation
+
+- [ ] PHP syntax check, Rector, PHPStan, Psalm and PHP-CS-Fixer pass the
+      way CI runs them
+- [ ] In a local container with made-up data, signed in as a staff user, a
+      student, and signed out: the home, blog, blog post, section, page,
+      tag and own-profile pages render the same content as before; the
+      directory for the current term and for all terms (`?term=&limit=0`)
+      lists the same rows with the same teachers and student counts; the
+      profile shows the same ten newest posts as before, then the link
+- [ ] Private and draft content stays hidden from those who could not see
+      it before, with caches warmed by a staff user first
+- [ ] A section renamed, a page retitled, deleted, tagged and untagged
+      through the site shows on the next request
+- [ ] `GET /sections?format=json` still returns every section
+- [ ] Queries, SQL time and peak memory measured before and after; the
+      directory stays flat in memory from 207 to about 3,500 sections
+
+## Risks / unknowns
+
+- **Writes from outside the instance** (a second instance, console
+  commands, direct SQL) are seen only after the cache lifetime.
+- **Paging the directory** changes what a bookmarked `/sections` shows:
+  the current term, 100 at a time.
