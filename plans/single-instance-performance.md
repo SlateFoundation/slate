@@ -1,8 +1,9 @@
 ---
-status: in-progress
+status: done
 depends: []
 specs:
   - specs/behaviors/public-page-listings.md
+pr: 417
 ---
 
 # Plan: Bounded public listings and cached lookups for one small instance
@@ -71,20 +72,20 @@ own repositories. This plan only calls them where they exist
 
 ## Validation
 
-- [ ] PHP syntax check, Rector, PHPStan, Psalm and PHP-CS-Fixer pass the
+- [x] PHP syntax check, Rector, PHPStan, Psalm and PHP-CS-Fixer pass the
       way CI runs them
-- [ ] In a local container with made-up data, signed in as a staff user, a
+- [x] In a local container with made-up data, signed in as a staff user, a
       student, and signed out: the home, blog, blog post, section, page,
       tag and own-profile pages render the same content as before; the
       directory for the current term and for all terms (`?term=&limit=0`)
       lists the same rows with the same teachers and student counts; the
       profile shows the same ten newest posts as before, then the link
-- [ ] Private and draft content stays hidden from those who could not see
+- [x] Private and draft content stays hidden from those who could not see
       it before, with caches warmed by a staff user first
-- [ ] A section renamed, a page retitled, deleted, tagged and untagged
+- [x] A section renamed, a page retitled, deleted, tagged and untagged
       through the site shows on the next request
-- [ ] `GET /sections?format=json` still returns every section
-- [ ] Queries, SQL time and peak memory measured before and after; the
+- [x] `GET /sections?format=json` still returns every section
+- [x] Queries, SQL time and peak memory measured before and after; the
       directory stays flat in memory from 207 to about 3,500 sections
 
 ## Risks / unknowns
@@ -93,3 +94,23 @@ own repositories. This plan only calls them where they exist
   commands, direct SQL) are seen only after the cache lifetime.
 - **Paging the directory** changes what a bookmarked `/sections` shows:
   the current term, 100 at a time.
+
+## Notes
+
+- Measured in a local container with made-up data (see PR #417 for the
+  table): the profile page went from 836 queries to 8 warm, the sections
+  directory from 1,524 at 207 sections (and out of memory at about
+  3,500) to 12 at either size, at 4.5 MB.
+- The directory's default resolves to `?term=*current`, not the term's
+  handle, so the filter form keeps "Current" selected; `Term::getClosest()`
+  remembers its answer for the request so the default costs no extra
+  lookup.
+- Writes made outside the PHP process (direct SQL while seeding) were not
+  seen until php-fpm reloaded: expected, and bounded in production by the
+  300 s TTL.
+
+## Follow-ups
+
+- The form fields above the directory (`termField`, `courseField`,
+  `locationField`, `scheduleField`) still load every term, course,
+  location and schedule on each request; they could share a cached list.
