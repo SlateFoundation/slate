@@ -12,6 +12,10 @@ class Location extends \VersionedRecord
 
     // ActiveRecord configuration
     public static $tableName = 'locations';
+
+    // rows looked up by ID/handle are kept in the shared cache across
+    // requests; any write to the table through this instance retires them
+    public static $useCache = true;
     public static $singularNoun = 'location';
     public static $pluralNoun = 'locations';
     public static $collectionRoute = '/locations';

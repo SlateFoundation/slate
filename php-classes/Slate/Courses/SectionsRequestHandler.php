@@ -21,6 +21,17 @@ class SectionsRequestHandler extends \Slate\RecordsRequestHandler
     public static $accountLevelBrowse = false;
     public static $browseOrder = ['Code' => 'ASC'];
 
+    /**
+     * Sections per page in the HTML directory (?limit=0 shows all)
+     */
+    public static $directoryPageSize = 100;
+
+    /**
+     * Show the HTML directory, when no `term` is given, for the current
+     * term (`?term=` with an empty value shows every term)
+     */
+    public static $directoryDefaultsToCurrentTerm = true;
+
 
     public static function handleRecordsRequest($action = false)
     {
@@ -38,6 +49,59 @@ class SectionsRequestHandler extends \Slate\RecordsRequestHandler
             default:
                 return parent::handleRecordsRequest($action);
         }
+    }
+
+    /**
+     * The HTML directory pages through one term at a time; the JSON/CSV API
+     * keeps its own defaults (every term, no limit) so API clients see no
+     * change.
+     */
+    public static function handleBrowseRequest($options = [], $conditions = [], $responseID = null, $responseData = [])
+    {
+        if (static::peekResponseMode() !== 'html') {
+            return parent::handleBrowseRequest($options, $conditions, $responseID, $responseData);
+        }
+
+        // (a search, ?q=, keeps looking across every term)
+        if (static::$directoryDefaultsToCurrentTerm && !array_key_exists('term', $_REQUEST) && ($_REQUEST['q'] ?? '') === '' && Term::getClosest() !== null) {
+            $_REQUEST['term'] = $_GET['term'] = '*current';
+        }
+
+        if (!isset($_REQUEST['limit']) && static::$directoryPageSize > 0) {
+            $options['limit'] = static::$directoryPageSize;
+        }
+
+        if (($_REQUEST['sort'] ?? '') === '') {
+            // the template groups sections by department, then course: page in
+            // that order so a page holds whole groups
+            $sectionAlias = Section::getTableAlias();
+            $options['order'] = implode(', ', [
+                '(SELECT Department.Title FROM `'.Course::$tableName.'` Course JOIN `'.Department::$tableName.'` Department ON Department.ID = Course.DepartmentID WHERE Course.ID = '.$sectionAlias.'.CourseID) ASC',
+                '(SELECT Course.Title FROM `'.Course::$tableName.'` Course WHERE Course.ID = '.$sectionAlias.'.CourseID) ASC',
+                '`'.$sectionAlias.'`.`Code` ASC'
+            ]);
+        }
+
+        return parent::handleBrowseRequest($options, $conditions, $responseID, $responseData);
+    }
+
+    public static function respond($responseID, $responseData = [], $responseMode = false)
+    {
+        // the directory shows teachers, student counts and related records
+        // for every listed section: load them for the whole page at once
+        if ($responseID === 'courseSections' && in_array(static::peekResponseMode($responseMode), ['html', 'print', 'pdf'], true) && isset($responseData['data']) && is_array($responseData['data'])) {
+            $sections = array_values(array_filter($responseData['data'], fn ($Section) => $Section instanceof Section));
+
+            Section::prefetchForListing($sections);
+            Section::primeActiveStudentsCounts($sections);
+        }
+
+        return parent::respond($responseID, $responseData, $responseMode);
+    }
+
+    protected static function peekResponseMode($responseMode = false)
+    {
+        return is_string($responseMode) && $responseMode !== '' ? $responseMode : static::getResponseMode();
     }
 
     protected static function buildBrowseConditions(array $conditions = [], array &$filterObjects = [])
@@ -142,14 +206,22 @@ class SectionsRequestHandler extends \Slate\RecordsRequestHandler
             }
         }
 
+        $blogPosts = $Section->findBlogPosts($conditions, $limit ?: 4, $offset, $tag);
+        $total = DB::foundRows();
+
+        // load what each listed post renders for the whole list at once
+        if (method_exists(BlogPost::class, 'prefetchForDisplay')) {
+            BlogPost::prefetchForDisplay($latestTeacherPost ? array_merge([$latestTeacherPost], $blogPosts) : $blogPosts);
+        }
+
         return static::respond(static::getTemplateName($className::$singularNoun), [
             'success' => true
             ,'data' => $Section
             ,'tags' => $Section->findBlogTags()
             ,'blogTag' => $tag
             ,'latestTeacherPost' => $latestTeacherPost
-            ,'blogPosts' => $Section->findBlogPosts($conditions, $limit ?: 4, $offset, $tag)
-            ,'total' => DB::foundRows()
+            ,'blogPosts' => $blogPosts
+            ,'total' => $total
             ,'limit' => $limit
             ,'offset' => $offset
         ]);

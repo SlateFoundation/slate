@@ -25,6 +25,14 @@ class Person extends VersionedRecord implements IPerson
 
     // ActiveRecord configuration
     public static $tableName = 'people';
+
+    // rows looked up by ID/username are kept in the shared cache across
+    // requests (every creator, author, teacher and advisor shown is a
+    // person). Any write to people through this instance, from the UI, the
+    // API or raw SQL, retires them, so an account change takes effect on
+    // the person's next request; writes from elsewhere within the cache TTL.
+    // Credential checks read fresh (User::getByLogin(), verifyPassword()).
+    public static $useCache = true;
     public static $singularNoun = 'person';
     public static $pluralNoun = 'people';
     public static $collectionRoute = '/people';

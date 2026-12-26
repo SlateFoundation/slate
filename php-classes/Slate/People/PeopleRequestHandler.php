@@ -4,6 +4,7 @@ namespace Slate\People;
 
 use ActiveRecord;
 use Emergence\People\Person;
+use Emergence\CMS\BlogPost;
 use Emergence\People\GuardianRelationship;
 use Emergence\People\Groups\Group;
 use Slate\Term;
@@ -22,6 +23,12 @@ class PeopleRequestHandler extends \PeopleRequestHandler
         ,'text/html; display=print' => 'print'
     ];
     public static $accountLevelBrowse = 'User';
+
+    /**
+     * Most recent posts shown on a person's profile page; the rest are
+     * linked (the blog index filtered to the author)
+     */
+    public static $profileBlogPostsLimit = 10;
 
     public static function handleRecordsRequest($action = false)
     {
@@ -206,6 +213,35 @@ class PeopleRequestHandler extends \PeopleRequestHandler
             default:
                 return parent::handleRecordRequest($Person, $action);
         }
+    }
+
+    /**
+     * The person's most recent published posts for their profile page, with
+     * what each renders loaded up front
+     *
+     * @return array{posts: BlogPost[], more: bool, moreUrl: string}
+     */
+    public static function getProfileBlogPosts(Person $Person)
+    {
+        $limit = static::$profileBlogPostsLimit;
+
+        // one past the limit tells whether there are more, without a COUNT
+        $posts = BlogPost::getAllPublishedByAuthor($Person, $limit ? ['limit' => $limit + 1] : []);
+        $more = $limit && count($posts) > $limit;
+
+        if ($more) {
+            $posts = array_slice($posts, 0, $limit);
+        }
+
+        if (method_exists(BlogPost::class, 'prefetchForDisplay')) {
+            BlogPost::prefetchForDisplay($posts);
+        }
+
+        return [
+            'posts' => $posts,
+            'more' => $more,
+            'moreUrl' => '/blog?'.http_build_query(['AuthorID' => $Person->getValue('ID')])
+        ];
     }
 
     public static function handleCoursesRequest(Person $Person)

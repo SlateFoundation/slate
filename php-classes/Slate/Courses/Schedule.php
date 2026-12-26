@@ -11,6 +11,10 @@ class Schedule extends \VersionedRecord
 
     // ActiveRecord configuration
     public static $tableName = 'course_schedules';
+
+    // rows looked up by ID/handle are kept in the shared cache across
+    // requests; any write to the table through this instance retires them
+    public static $useCache = true;
     public static $singularNoun = 'course schedule';
     public static $pluralNoun = 'course schedules';
     public static $collectionRoute = '/schedules';
