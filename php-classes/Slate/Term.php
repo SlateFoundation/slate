@@ -20,6 +20,10 @@ class Term extends \VersionedRecord
 
     // ActiveRecord configuration
     public static $tableName = 'terms';
+
+    // rows looked up by ID/handle are kept in the shared cache across
+    // requests; any write to the table through this instance retires them
+    public static $useCache = true;
     public static $singularNoun = 'term';
     public static $pluralNoun = 'terms';
     public static $collectionRoute = '/terms';
@@ -190,9 +194,20 @@ class Term extends \VersionedRecord
         return $Term->getGraduationYear();
     }
 
+    /**
+     * Seconds the "closest term" ID lists stay cached. Which term is closest
+     * moves with the calendar, so the keys are also scoped to the day.
+     */
+    public static $closestCacheTtl = 3600;
+
+    protected static function getClosestCacheKey($name)
+    {
+        return 'slate-terms/'.$name.'/'.date('Y-m-d');
+    }
+
     public static function getClosestConcurrentTermIDs($forceRefresh = false)
     {
-        $cacheKey = 'slate-terms/closest-concurrent-ids';
+        $cacheKey = static::getClosestCacheKey('closest-concurrent-ids');
 
         if (!$forceRefresh && false !== ($termIds = Cache::fetch($cacheKey))) {
             return $termIds;
@@ -204,14 +219,14 @@ class Term extends \VersionedRecord
             $termIds = [];
         }
 
-        Cache::store($cacheKey, $termIds);
+        Cache::store($cacheKey, $termIds, static::$closestCacheTtl);
 
         return $termIds;
     }
 
     public static function getClosestMasterContainedTermIDs($forceRefresh = false)
     {
-        $cacheKey = 'slate-terms/closest-master-contained-ids';
+        $cacheKey = static::getClosestCacheKey('closest-master-contained-ids');
 
         if (!$forceRefresh && false !== ($termIds = Cache::fetch($cacheKey))) {
             return $termIds;
@@ -223,7 +238,7 @@ class Term extends \VersionedRecord
             $termIds = [];
         }
 
-        Cache::store($cacheKey, $termIds);
+        Cache::store($cacheKey, $termIds, static::$closestCacheTtl);
 
         return $termIds;
     }
@@ -258,8 +273,8 @@ class Term extends \VersionedRecord
         parent::save($deep);
 
         // clear cache
-        Cache::delete('slate-terms/closest-master-contained-ids');
-        Cache::delete('slate-terms/closest-concurrent-ids');
+        Cache::delete(static::getClosestCacheKey('closest-master-contained-ids'));
+        Cache::delete(static::getClosestCacheKey('closest-concurrent-ids'));
     }
 
     public function getStartTimestamp()
