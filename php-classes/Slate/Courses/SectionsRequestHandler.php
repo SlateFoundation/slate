@@ -63,8 +63,8 @@ class SectionsRequestHandler extends \Slate\RecordsRequestHandler
         }
 
         // (a search, ?q=, keeps looking across every term)
-        if (static::$directoryDefaultsToCurrentTerm && !array_key_exists('term', $_REQUEST) && ($_REQUEST['q'] ?? '') === '' && ($CurrentTerm = Term::getClosest())) {
-            $_REQUEST['term'] = $_GET['term'] = $CurrentTerm->Handle;
+        if (static::$directoryDefaultsToCurrentTerm && !array_key_exists('term', $_REQUEST) && ($_REQUEST['q'] ?? '') === '' && Term::getClosest() !== null) {
+            $_REQUEST['term'] = $_GET['term'] = '*current';
         }
 
         if (!isset($_REQUEST['limit']) && static::$directoryPageSize > 0) {

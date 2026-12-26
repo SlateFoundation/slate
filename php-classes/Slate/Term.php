@@ -99,6 +99,26 @@ class Term extends \VersionedRecord
 
     public static function getClosest()
     {
+        // asked several times per request (the sections directory, term
+        // filters): look it up once, again only after a write to terms
+        static $closest = null;
+        $generation = method_exists(DB::class, 'getWriteGeneration') ? DB::getWriteGeneration(static::$tableName) : null;
+
+        if ($closest !== null && $generation !== null && $closest['generation'] === $generation && $closest['date'] === date('Y-m-d')) {
+            return $closest['term'];
+        }
+
+        $Term = static::findClosest();
+
+        if ($generation !== null) {
+            $closest = ['generation' => $generation, 'date' => date('Y-m-d'), 'term' => $Term];
+        }
+
+        return $Term;
+    }
+
+    protected static function findClosest()
+    {
         if ($Term = static::getCurrent()) {
             return $Term;
         }
