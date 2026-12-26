@@ -29,7 +29,9 @@ In:
 - `Section::getTitle()` computed once per section per request, and the
   advisee counts it orders teachers by cached;
 - the shared record cache switched on for `Section`, `Course`, `Term`,
-  `Location`, `Schedule` and `Department`;
+  `Location`, `Schedule`, `Department` and `Person` (people were first
+  left out; the owner chose to cache them after review, see Notes), with
+  `User::getByLogin()` and `verifyPassword()` reading fresh;
 - the "closest term" ID caches scoped to the day, with a TTL.
 
 Out: the framework pieces (write generations in `emergence/php-core`; the
@@ -68,7 +70,9 @@ own repositories. This plan only calls them where they exist
   The framework keys cached rows by the table's write generation, so saves,
   deletes and raw SQL through the instance (including `NestingBehavior`'s
   `Left`/`Right` rewrites on terms and locations) retire them at once.
-  `Person` is left out on purpose (see the spec).
+  `User::getByLogin()` runs in `ActiveRecord::withoutCache()` (where the
+  framework has it) and `verifyPassword()` checks the stored hash read
+  from the database.
 
 ## Validation
 
@@ -82,6 +86,10 @@ own repositories. This plan only calls them where they exist
       profile shows the same ten newest posts as before, then the link
 - [x] Private and draft content stays hidden from those who could not see
       it before, with caches warmed by a staff user first
+- [x] A signed-in user demoted and then disabled through the site from
+      another session loses staff access, then all access, on their next
+      request; a password changed outside the site applies to the next
+      sign-in at once
 - [x] A section renamed, a page retitled, deleted, tagged and untagged
       through the site shows on the next request
 - [x] `GET /sections?format=json` still returns every section
@@ -108,6 +116,12 @@ own repositories. This plan only calls them where they exist
 - Writes made outside the PHP process (direct SQL while seeding) were not
   seen until php-fpm reloaded: expected, and bounded in production by the
   300 s TTL.
+
+- After review the owner decided people are cached like the other models:
+  changes through the UI or API invalidate at once, a disabled account
+  working for a few minutes after a change made elsewhere is acceptable,
+  and person lookups for attribution are a large share of each page.
+  Credential checks are the exception and always read the database.
 
 ## Follow-ups
 

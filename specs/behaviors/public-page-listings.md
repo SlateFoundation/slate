@@ -66,13 +66,19 @@ the request filters or limits it.
 
 ### Cached records
 
-- Sections, courses, terms, locations, schedules and departments are read
+- Sections, courses, terms, locations, schedules, departments and people
+  (every user and student) are read
   through the framework's shared record cache (`$useCache`). A write to one
   of their tables through the same instance is seen by the next read; a
   write from anywhere else (another instance, a console command, direct
   SQL) within the cache lifetime (300 seconds).
-- People are not cached across requests: a person's account level and
-  status decide what they may see and do, and must never be stale.
+- A change to a person's account level or status made through the site
+  applies on that person's next request, including in a session that is
+  already signed in. Made elsewhere, it applies to an existing session
+  within the cache lifetime.
+- Signing in and checking a password never use a cached copy: they read
+  the account and its password as stored now, so a password or account
+  change made anywhere applies to the next sign-in at once.
 - The "closest term" ID lists (`Term::getClosestConcurrentTermIDs()`,
   `Term::getClosestMasterContainedTermIDs()`) are cached per day and for at
   most an hour, since which term is closest moves with the calendar.
