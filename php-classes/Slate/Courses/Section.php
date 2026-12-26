@@ -2,6 +2,7 @@
 
 namespace Slate\Courses;
 
+use Cache;
 use DB;
 use HandleBehavior;
 use DuplicateKeyException;
@@ -26,6 +27,10 @@ class Section extends \VersionedRecord
 
     // ActiveRecord configuration
     public static $tableName = 'course_sections';
+
+    // rows looked up by ID/handle are kept in the shared cache across
+    // requests; any write to the table through this instance retires them
+    public static $useCache = true;
     public static $singularNoun = 'course section';
     public static $pluralNoun = 'course sections';
     public static $collectionRoute = '/sections';
@@ -265,12 +270,49 @@ class Section extends \VersionedRecord
         parent::save($deep);
     }
 
+    /**
+     * Computed titles this request, by section ID, with what they were
+     * computed from
+     */
+    protected static $_computedTitles = [];
+
     public function getTitle()
     {
         if ($this->Title) {
             return $this->Title;
         }
 
+        // the computed title costs a course, teachers and schedule lookup,
+        // and a page can hold many instances of one section (one per blog
+        // post in it): compute it once per section per request, again only
+        // if its course or schedule changes or a table it reads is written
+        $sectionId = $this->getValue('ID');
+        $titleSource = [$this->getValue('CourseID'), $this->getValue('ScheduleID')];
+
+        if (method_exists(DB::class, 'getWriteGeneration')) {
+            foreach ([SectionParticipant::$tableName, Person::$tableName, Course::$tableName, Schedule::$tableName] as $table) {
+                $titleSource[] = DB::getWriteGeneration($table);
+            }
+        }
+
+        $cached = $sectionId !== null ? (static::$_computedTitles[$sectionId] ?? null) : null;
+
+        if ($cached === null || $cached['source'] !== $titleSource) {
+            $cached = [
+                'source' => $titleSource,
+                'title' => $this->buildTitle()
+            ];
+
+            if ($sectionId !== null) {
+                static::$_computedTitles[$sectionId] = $cached;
+            }
+        }
+
+        return $cached['title'];
+    }
+
+    protected function buildTitle()
+    {
         // start with course title
         $title = $this->Course->Title;
 
@@ -278,14 +320,7 @@ class Section extends \VersionedRecord
         $teachers = $this->Teachers;
 
         if (count($teachers) > 0) {
-            static $adviseesByTeacher = null;
-            if (!$adviseesByTeacher) {
-                $adviseesByTeacher = DB::valuesTable(
-                    'AdvisorID',
-                    'Advisees',
-                    'SELECT AdvisorID, COUNT(*) AS Advisees FROM people WHERE GraduationYear >= YEAR(CURRENT_DATE) - 1 GROUP BY AdvisorID'
-                );
-            }
+            $adviseesByTeacher = static::getAdviseeCounts();
 
             usort(
                 $teachers,
@@ -319,6 +354,42 @@ class Section extends \VersionedRecord
         }
 
         return $title;
+    }
+
+    /**
+     * Current advisee count by advisor ID (orders teachers in computed
+     * titles), kept for the request and, keyed to the people table's write
+     * generation, in the shared cache for a few minutes
+     *
+     * @return array<int,int>
+     */
+    public static function getAdviseeCounts()
+    {
+        static $adviseesByTeacher = null;
+
+        if ($adviseesByTeacher !== null) {
+            return $adviseesByTeacher;
+        }
+
+        $cacheKey = method_exists(DB::class, 'getTableCacheGeneration')
+            ? 'slate-sections/advisee-counts/'.date('Y').'/'.DB::getTableCacheGeneration(Person::$tableName)
+            : null;
+
+        if ($cacheKey !== null && is_array($cached = Cache::fetch($cacheKey))) {
+            return $adviseesByTeacher = $cached;
+        }
+
+        $adviseesByTeacher = DB::valuesTable(
+            'AdvisorID',
+            'Advisees',
+            'SELECT AdvisorID, COUNT(*) AS Advisees FROM people WHERE GraduationYear >= YEAR(CURRENT_DATE) - 1 GROUP BY AdvisorID'
+        );
+
+        if ($cacheKey !== null) {
+            Cache::store($cacheKey, $adviseesByTeacher, 300);
+        }
+
+        return $adviseesByTeacher;
     }
 
     public function getHandle()
@@ -366,6 +437,122 @@ class Section extends \VersionedRecord
             return SectionParticipant::create($participantData, true);
         } catch (DuplicateKeyException) {
             return SectionParticipant::getByWhere($participantData);
+        }
+    }
+
+    /**
+     * Active-student count primed by primeActiveStudentsCounts()
+     */
+    protected $_activeStudentsCount;
+
+    /**
+     * Number of active students (the size of `ActiveStudents`) without
+     * loading their records: from primeActiveStudentsCounts() when the
+     * listing primed it, else one COUNT query
+     */
+    public function getActiveStudentsCount()
+    {
+        if ($this->_activeStudentsCount === null) {
+            static::primeActiveStudentsCounts([$this]);
+        }
+
+        return $this->_activeStudentsCount;
+    }
+
+    /**
+     * Count the active students of every section in a list with one grouped
+     * query, counting exactly what `ActiveStudents` would load (current
+     * student enrollments whose person exists)
+     *
+     * @param Section[] $sections
+     */
+    public static function primeActiveStudentsCounts(array $sections)
+    {
+        $sectionsById = [];
+        foreach ($sections as $Section) {
+            if ($Section instanceof self && ($sectionId = (int) $Section->getValue('ID')) > 0) {
+                $sectionsById[$sectionId][] = $Section;
+            }
+        }
+
+        if ($sectionsById === []) {
+            return;
+        }
+
+        try {
+            $counts = DB::valuesTable(
+                'CourseSectionID',
+                'StudentsCount',
+                'SELECT Link.CourseSectionID, COUNT(*) AS StudentsCount'
+                .'  FROM `%s` Link'
+                .'  JOIN `%s` Related ON (Related.ID = Link.PersonID)'
+                .' WHERE Link.CourseSectionID IN (%s)'
+                .'   AND Link.Role = "Student"'
+                .'   AND (Link.StartDate IS NULL OR DATE(Link.StartDate) <= CURRENT_DATE)'
+                .'   AND (Link.EndDate IS NULL OR DATE(Link.EndDate) >= CURRENT_DATE)'
+                .' GROUP BY Link.CourseSectionID',
+                [
+                    SectionParticipant::$tableName,
+                    Person::$tableName,
+                    implode(',', array_keys($sectionsById))
+                ]
+            );
+        } catch (TableNotFoundException) {
+            $counts = [];
+        }
+
+        foreach ($sectionsById as $sectionId => $sectionInstances) {
+            foreach ($sectionInstances as $Section) {
+                $Section->_activeStudentsCount = (int) ($counts[$sectionId] ?? 0);
+            }
+        }
+    }
+
+    /**
+     * Load the `ActiveTeachers` of a list of sections in one query; each
+     * section's own `ActiveTeachers` then reads them without a query (when
+     * the framework offers ActiveRecord::prefetchRelated())
+     *
+     * @param Section[] $sections
+     */
+    public static function prefetchActiveTeachers(array $sections)
+    {
+        if (method_exists(static::class, 'prefetchRelated')) {
+            static::prefetchRelated($sections, 'ActiveTeachers');
+        }
+    }
+
+    /**
+     * Load what a listing of sections renders (course and its department,
+     * term, location, schedule, teachers) for the whole list at once, when
+     * the framework offers ActiveRecord::prefetchRelated()
+     *
+     * @param Section[] $sections
+     */
+    public static function prefetchForListing(array $sections)
+    {
+        if (!method_exists(static::class, 'prefetchRelated')) {
+            return;
+        }
+
+        static::prefetchTitles($sections);
+        static::prefetchRelated($sections, 'Term', 'Location', 'ActiveTeachers');
+
+        if (method_exists(Course::class, 'prefetchRelated')) {
+            Course::prefetchRelated(array_values(array_filter(array_map(fn (Section $Section) => $Section->getValue('Course'), $sections), fn ($Course) => $Course instanceof Course)), 'Department');
+        }
+    }
+
+    /**
+     * Load what getTitle() reads (course, teachers, schedule) for a list of
+     * sections at once, when the framework offers prefetchRelated()
+     *
+     * @param Section[] $sections
+     */
+    public static function prefetchTitles(array $sections)
+    {
+        if (method_exists(static::class, 'prefetchRelated')) {
+            static::prefetchRelated($sections, 'Course', 'Schedule', 'Teachers');
         }
     }
 

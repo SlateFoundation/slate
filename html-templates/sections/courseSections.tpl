@@ -3,6 +3,7 @@
 
 {block "content"}
     {load_templates "subtemplates/slate-forms.tpl"}
+    {load_templates "subtemplates/paging.tpl"}
 
     <header class="page-header">
         <h2 class="header-title">Course Sections Directory</h2>
@@ -76,7 +77,7 @@
                     <td><a href="{$Section->getURL()}">{$Section->Code}</a></td>
                     <td>{$Section->getTitle()|escape}</td>
                     <td>{foreach item=Teacher from=$Section->ActiveTeachers implode=', '}{personLink $Teacher}{/foreach}</td>
-                    <td>{$Section->ActiveStudents|count}</td>
+                    <td>{$Section->getActiveStudentsCount()}</td>
                     <td>
                         {if $Section->Location}
                             <a href="{$Section->Location->getURL()}">{$Section->Location->getTitle()|escape}</a>
@@ -110,4 +111,10 @@
         {/foreach}
         </tbody>
     </table>
+
+    {if $limit && $total > $limit}
+    <footer class="page-footer">
+        <strong>{$total|number_format} sections:</strong> {pagingLinks $total pageSize=$limit showAll=true}
+    </footer>
+    {/if}
 {/block}
