@@ -37,6 +37,14 @@ class LinkTest extends \PHPUnit_Framework_TestCase
         }
     }
 
+    public function testCastWithoutDataIsEmptyString()
+    {
+        $Point = new Link(['Class' => Link::class, 'Data' => '']);
+
+        $this->assertNull($Point->toString());
+        $this->assertSame('', (string) $Point);
+    }
+
     public function testToHTML()
     {
         foreach (static::$links AS $link => $data) {
