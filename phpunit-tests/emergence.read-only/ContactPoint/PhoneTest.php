@@ -77,6 +77,14 @@ class PhoneTest extends \PHPUnit_Framework_TestCase
         }
     }
 
+    public function testCastWithoutDataIsEmptyString()
+    {
+        $Point = new Phone(['Class' => Phone::class, 'Data' => '']);
+
+        $this->assertNull($Point->toString());
+        $this->assertSame('', (string) $Point);
+    }
+
     public function testToHTML()
     {
         foreach (static::$phoneNumbers AS $phoneNumber => $data) {

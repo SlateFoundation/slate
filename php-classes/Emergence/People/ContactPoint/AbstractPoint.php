@@ -180,7 +180,10 @@ abstract class AbstractPoint extends \VersionedRecord implements IContactPoint
     // standard IContactPoint implementations
     public function __toString()
     {
-        return $this->toString();
+        // toString() returns null for a point with no loaded data (e.g. a
+        // stored record whose Data is empty); PHP 8 throws a TypeError when
+        // __toString returns anything but a string, so cast it to ''
+        return (string) $this->toString();
     }
 
     public static function fromString($string, Person $Person = null, $autoSave = false)

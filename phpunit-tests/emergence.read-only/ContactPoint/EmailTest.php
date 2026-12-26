@@ -37,6 +37,16 @@ class EmailTest extends \PHPUnit_Framework_TestCase
         }
     }
 
+    public function testCastWithoutDataIsEmptyString()
+    {
+        // a stored point whose Data is empty never loads an address
+        $Email = new Email(['Class' => Email::class, 'Data' => '']);
+
+        $this->assertNull($Email->toString());
+        $this->assertSame('', (string) $Email);
+        $this->assertSame('', sprintf('%s', $Email));
+    }
+
     public function testToHTML()
     {
         foreach (static::$emailAddresses AS $emailAddress => $data) {
