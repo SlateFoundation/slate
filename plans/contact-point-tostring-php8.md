@@ -1,7 +1,8 @@
 ---
-status: in-progress
+status: done
 depends: []
 specs: []
+pr: 416
 ---
 
 # Plan: A contact point always casts to a string
