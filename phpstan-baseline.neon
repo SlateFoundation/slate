@@ -547,12 +547,6 @@ parameters:
 			path: php-classes/Emergence/People/Person.php
 
 		-
-			message: '#^Call to an undefined static method Emergence\\People\\RegistrationRequestHandler\:\:throwNotFoundException\(\)\.$#'
-			identifier: staticMethod.notFound
-			count: 1
-			path: php-classes/Emergence/People/RegistrationRequestHandler.php
-
-		-
 			message: '#^Call to static method LoginRequestHandler\:\:getReturnURL\(\) with incorrect case\: getReturnUrl$#'
 			identifier: staticMethod.nameCase
 			count: 1
