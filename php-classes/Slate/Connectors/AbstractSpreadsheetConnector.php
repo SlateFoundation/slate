@@ -11,6 +11,7 @@ use Emergence\Connectors\Exceptions\RemoteRecordInvalid;
 use Emergence\Util\Capitalizer;
 use Exception;
 use Psr\Log\LogLevel;
+use Slate\People\AccountLock\PreviousPasswordException;
 use Slate\People\Student;
 use Emergence\People\User;
 use Emergence\People\IPerson;
@@ -1143,8 +1144,16 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
                 )
             )
         ) {
-            $User->setClearPassword($row['Password']);
-            $results['password-updated']++;
+            // a password the person may not have again must not hold up the rest of the row
+            try {
+                $User->setClearPassword($row['Password']);
+                $results['password-updated']++;
+            } catch (PreviousPasswordException) {
+                $results['password-refused']++;
+                $Job->warning('Kept the password of {username}: the account has been locked, and the password in the import was used on it before', [
+                    'username' => $User->getHandle()
+                ]);
+            }
         }
 
 

@@ -12,6 +12,7 @@ use Slate\TermsRequestHandler;
 use Slate\RecordsRequestHandler as SlateRecordsRequestHandler;
 use Slate\Courses\Section;
 use Slate\Courses\SectionParticipant;
+use Slate\People\AccountLock\AccountLockRequestHandler;
 use Slate\People\Merge\MergeRequestHandler;
 
 class PeopleRequestHandler extends \PeopleRequestHandler
@@ -210,6 +211,9 @@ class PeopleRequestHandler extends \PeopleRequestHandler
         switch ($action ?: $action = static::shiftPath()) {
             case 'courses':
                 return static::handleCoursesRequest($Person);
+            case 'lock':
+            case 'unlock':
+                return AccountLockRequestHandler::handlePersonRequest($Person, (string) $action);
             default:
                 return parent::handleRecordRequest($Person, $action);
         }

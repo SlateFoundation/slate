@@ -8,6 +8,8 @@ use Slate;
 use Emergence\Mailer\Mailer;
 use Emergence\People\Person;
 use Emergence\People\User;
+use Slate\People\AccountLock\AccountLocker;
+use Slate\People\AccountLock\PreviousPasswordException;
 
 class InvitationsRequestHandler extends \RequestHandler
 {
@@ -204,6 +206,10 @@ class InvitationsRequestHandler extends \RequestHandler
             }
 
             $Recipient = $Invitation->Recipient;
+
+            if (AccountLocker::isLocked((int) $Recipient->ID)) {
+                return static::throwError(AccountLocker::LOCKED_MESSAGE);
+            }
         } else {
             return static::throwNotFoundError('This invitation token was not found, please check that you have navigated to the entire URL that was sent to you.');
         }
@@ -224,7 +230,14 @@ class InvitationsRequestHandler extends \RequestHandler
                     $Recipient->AccountLevel = 'User';
                 }
 
-                $Recipient->setClearPassword($_POST['Password']);
+                try {
+                    $Recipient->setClearPassword($_POST['Password']);
+                } catch (PreviousPasswordException $e) {
+                    $error = $e->getMessage();
+                }
+            }
+
+            if (!$error) {
                 $Recipient->save();
 
                 // consume invitation
