@@ -233,9 +233,7 @@ class PeopleRequestHandler extends \PeopleRequestHandler
             $posts = array_slice($posts, 0, $limit);
         }
 
-        if (method_exists(BlogPost::class, 'prefetchForDisplay')) {
-            BlogPost::prefetchForDisplay($posts);
-        }
+        BlogPost::prefetchForDisplay($posts);
 
         return [
             'posts' => $posts,

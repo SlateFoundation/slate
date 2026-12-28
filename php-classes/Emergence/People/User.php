@@ -146,11 +146,9 @@ class User extends Person implements IUser
     {
         // a login must see the account as stored now (account level,
         // password), not a cached copy
-        $User = method_exists(static::class, 'withoutCache')
-            ? static::withoutCache(fn () => static::getByUsername($username))
-            : static::getByUsername($username);
+        $User = static::withoutCache(fn () => static::getByUsername($username));
 
-        if ($User && is_a($User, self::class) && $User->hasAccountLevel('User') && $User->verifyPassword($password)) {
+        if ($User instanceof self && $User->hasAccountLevel('User') && $User->verifyPassword($password)) {
             return $User;
         }
         return null;
