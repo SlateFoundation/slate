@@ -210,9 +210,7 @@ class SectionsRequestHandler extends \Slate\RecordsRequestHandler
         $total = DB::foundRows();
 
         // load what each listed post renders for the whole list at once
-        if (method_exists(BlogPost::class, 'prefetchForDisplay')) {
-            BlogPost::prefetchForDisplay($latestTeacherPost ? array_merge([$latestTeacherPost], $blogPosts) : $blogPosts);
-        }
+        BlogPost::prefetchForDisplay($latestTeacherPost ? array_merge([$latestTeacherPost], $blogPosts) : $blogPosts);
 
         return static::respond(static::getTemplateName($className::$singularNoun), [
             'success' => true

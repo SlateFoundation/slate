@@ -289,10 +289,8 @@ class Section extends \VersionedRecord
         $sectionId = $this->getValue('ID');
         $titleSource = [$this->getValue('CourseID'), $this->getValue('ScheduleID')];
 
-        if (method_exists(DB::class, 'getWriteGeneration')) {
-            foreach ([SectionParticipant::$tableName, Person::$tableName, Course::$tableName, Schedule::$tableName] as $table) {
-                $titleSource[] = DB::getWriteGeneration($table);
-            }
+        foreach ([SectionParticipant::$tableName, Person::$tableName, Course::$tableName, Schedule::$tableName] as $table) {
+            $titleSource[] = DB::getWriteGeneration($table);
         }
 
         $cached = $sectionId !== null ? (static::$_computedTitles[$sectionId] ?? null) : null;
@@ -371,11 +369,9 @@ class Section extends \VersionedRecord
             return $adviseesByTeacher;
         }
 
-        $cacheKey = method_exists(DB::class, 'getTableCacheGeneration')
-            ? 'slate-sections/advisee-counts/'.date('Y').'/'.DB::getTableCacheGeneration(Person::$tableName)
-            : null;
+        $cacheKey = 'slate-sections/advisee-counts/'.date('Y').'/'.DB::getTableCacheGeneration(Person::$tableName);
 
-        if ($cacheKey !== null && is_array($cached = Cache::fetch($cacheKey))) {
+        if (is_array($cached = Cache::fetch($cacheKey))) {
             return $adviseesByTeacher = $cached;
         }
 
@@ -385,9 +381,7 @@ class Section extends \VersionedRecord
             'SELECT AdvisorID, COUNT(*) AS Advisees FROM people WHERE GraduationYear >= YEAR(CURRENT_DATE) - 1 GROUP BY AdvisorID'
         );
 
-        if ($cacheKey !== null) {
-            Cache::store($cacheKey, $adviseesByTeacher, 300);
-        }
+        Cache::store($cacheKey, $adviseesByTeacher, 300);
 
         return $adviseesByTeacher;
     }
@@ -510,50 +504,38 @@ class Section extends \VersionedRecord
 
     /**
      * Load the `ActiveTeachers` of a list of sections in one query; each
-     * section's own `ActiveTeachers` then reads them without a query (when
-     * the framework offers ActiveRecord::prefetchRelated())
+     * section's own `ActiveTeachers` then reads them without a query
      *
      * @param Section[] $sections
      */
     public static function prefetchActiveTeachers(array $sections)
     {
-        if (method_exists(static::class, 'prefetchRelated')) {
-            static::prefetchRelated($sections, 'ActiveTeachers');
-        }
+        static::prefetchRelated($sections, 'ActiveTeachers');
     }
 
     /**
      * Load what a listing of sections renders (course and its department,
-     * term, location, schedule, teachers) for the whole list at once, when
-     * the framework offers ActiveRecord::prefetchRelated()
+     * term, location, schedule, teachers) for the whole list at once
      *
      * @param Section[] $sections
      */
     public static function prefetchForListing(array $sections)
     {
-        if (!method_exists(static::class, 'prefetchRelated')) {
-            return;
-        }
-
         static::prefetchTitles($sections);
         static::prefetchRelated($sections, 'Term', 'Location', 'ActiveTeachers');
 
-        if (method_exists(Course::class, 'prefetchRelated')) {
-            Course::prefetchRelated(array_values(array_filter(array_map(fn (Section $Section) => $Section->getValue('Course'), $sections), fn ($Course) => $Course instanceof Course)), 'Department');
-        }
+        Course::prefetchRelated(array_values(array_filter(array_map(fn (Section $Section) => $Section->getValue('Course'), $sections), fn ($Course) => $Course instanceof Course)), 'Department');
     }
 
     /**
      * Load what getTitle() reads (course, teachers, schedule) for a list of
-     * sections at once, when the framework offers prefetchRelated()
+     * sections at once
      *
      * @param Section[] $sections
      */
     public static function prefetchTitles(array $sections)
     {
-        if (method_exists(static::class, 'prefetchRelated')) {
-            static::prefetchRelated($sections, 'Course', 'Schedule', 'Teachers');
-        }
+        static::prefetchRelated($sections, 'Course', 'Schedule', 'Teachers');
     }
 
     public function getStudentsCount()
