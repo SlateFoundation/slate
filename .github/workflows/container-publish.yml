@@ -3,6 +3,12 @@ name: 'Container: Publish Image'
 on:
   push:
     tags: [ 'v*' ]
+  workflow_dispatch:
+    inputs:
+      release-tag:
+        description: 'Release tag to publish, e.g. v2.1.3 (run the workflow at this same tag)'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -13,6 +19,18 @@ jobs:
 
     runs-on: ubuntu-latest
     steps:
+
+    # A dispatched run must be started at the tag it is given: the steps below
+    # take the version and the source from the ref, not from the input
+    - name: Check release tag
+      if: github.event_name == 'workflow_dispatch'
+      env:
+        RELEASE_TAG: ${{ inputs.release-tag }}
+      run: |
+        if [[ "${GITHUB_REF}" != "refs/tags/${RELEASE_TAG}" ]]; then
+          echo "::error::release-tag '${RELEASE_TAG}' does not match the ref this run started at (${GITHUB_REF}). Start it with: gh workflow run container-publish.yml --ref <tag> -f release-tag=<tag>"
+          exit 1
+        fi
 
     - uses: EmergencePlatform/php-runtime@github-actions/build-site-container/v1
       with:
