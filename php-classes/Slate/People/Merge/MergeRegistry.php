@@ -11,6 +11,8 @@ use Emergence\CRM\Message;
 use Emergence\CRM\MessageRecipient;
 use Emergence\Connectors\Mapping;
 use Slate\Courses\SectionParticipant;
+use Slate\People\AccountLock\AccountLock;
+use Slate\People\AccountLock\AccountLockEvent;
 use Slate\Progress\SectionInterimReport;
 use Slate\Progress\SectionInterimReportRecipient;
 use Slate\Progress\SectionTermReport;
@@ -214,6 +216,16 @@ class MergeRegistry
             'core.sessions' => [
                 'label' => 'Sessions',
                 'table' => \Session::$tableName,
+                'column' => 'PersonID',
+            ],
+            'core.account-locks' => [
+                'label' => 'Account Locks',
+                'table' => AccountLock::$tableName,
+                'column' => 'PersonID',
+            ],
+            'core.account-lock-events' => [
+                'label' => 'Account Lock Audit Trail',
+                'table' => AccountLockEvent::$tableName,
                 'column' => 'PersonID',
             ],
             // custom movers: operate on live ActiveRecord instances so

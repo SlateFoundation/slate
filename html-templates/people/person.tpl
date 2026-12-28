@@ -18,6 +18,9 @@
                         {if $ownProfile || (ProfileRequestHandler::$accountLevelEditOthers && $.User->hasAccountLevel(ProfileRequestHandler::$accountLevelEditOthers))}
                             <a class="button" href="/profile{tif $.User->ID != $Person->ID ? cat('?person=', $Person->ID)}">Edit Profile</a>
                         {/if}
+                        {if !$ownProfile && $.Session->hasAccountLevel('Administrator') && $Person->isA('Emergence\People\User')}
+                            <a class="button" href="/people/{$Person->ID}/lock">Account Lock</a>
+                        {/if}
                         {if $ownProfile}
                             <a href="/blog/create" class="button primary">Create a Post</a>
                         {/if}

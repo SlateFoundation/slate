@@ -3,6 +3,9 @@
 namespace Emergence\People;
 
 use LoginRequestHandler;
+use Slate\People\AccountLock\AccountLocker;
+use Slate\People\AccountLock\LockedAccountRequestHandler;
+use Slate\People\AccountLock\PreviousPasswordException;
 
 class RegistrationRequestHandler extends \RequestHandler
 {
@@ -28,6 +31,8 @@ class RegistrationRequestHandler extends \RequestHandler
                 return static::handleRecoverPasswordRequest();
             case 'set-password':
                 return static::handleSetPasswordRequest();
+            case 'locked':
+                return LockedAccountRequestHandler::handleRequest();
             case '':
             case false:
                 return static::handleRegistrationRequest();
@@ -145,11 +150,18 @@ class RegistrationRequestHandler extends \RequestHandler
                     'CreatorID' => $User->ID
                 ], true);
 
-                $Token->sendEmail($User->PrimaryEmail->toRecipientString());
+                // checked after the link exists: a lock cancels every link that
+                // exists when it is made, so between them no link can survive
+                if (AccountLocker::isLocked((int) $User->ID)) {
+                    AccountLocker::cancelRecoveryLinks((int) $User->ID);
+                    $error = AccountLocker::LOCKED_MESSAGE;
+                } else {
+                    $Token->sendEmail($User->PrimaryEmail->toRecipientString());
 
-                return static::respond('recoverPasswordComplete', [
-                    'success' => true
-                ]);
+                    return static::respond('recoverPasswordComplete', [
+                        'success' => true
+                    ]);
+                }
             }
         }
 
@@ -176,13 +188,17 @@ class RegistrationRequestHandler extends \RequestHandler
             } elseif (empty($_POST['passwordConfirm']) || ($_POST['password'] != $_POST['passwordConfirm'])) {
                 $error = 'Please enter your new password a second time for confirmation.';
             } else {
-                $User->setClearPassword($_POST['password']);
-                $User->save();
+                try {
+                    $User->setClearPassword($_POST['password']);
+                    $User->save();
 
-                return static::respond('setPasswordComplete', [
-                    'success' => true,
-                    'returnUrl' => $returnUrl
-                ]);
+                    return static::respond('setPasswordComplete', [
+                        'success' => true,
+                        'returnUrl' => $returnUrl
+                    ]);
+                } catch (PreviousPasswordException $e) {
+                    $error = $e->getMessage();
+                }
             }
         }
 

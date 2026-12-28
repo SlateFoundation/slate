@@ -5,6 +5,8 @@ namespace Emergence\People;
 use DB;
 use HandleBehavior;
 use Emergence\Logger;
+use Slate\People\AccountLock\AccountLocker;
+use Slate\People\AccountLock\PreviousPasswordException;
 
 class User extends Person implements IUser
 {
@@ -148,10 +150,18 @@ class User extends Person implements IUser
         // password), not a cached copy
         $User = static::withoutCache(fn () => static::getByUsername($username));
 
-        if ($User instanceof self && $User->hasAccountLevel('User') && $User->verifyPassword($password)) {
-            return $User;
+        if (!$User instanceof self || !$User->hasAccountLevel('User')) {
+            return null;
         }
-        return null;
+
+        // checked before the password, which may no longer be the owner's
+        if (AccountLocker::isLocked((int) $User->getValue('ID'))) {
+            AccountLocker::refuseLockedLogin((string) $username);
+
+            return null;
+        }
+
+        return $User->verifyPassword($password) ? $User : null;
     }
 
     public static function getByFullName($firstName, $lastName, array $conditions = ['AccountLevel' => ['operator' => '!=', 'value' => 'Disabled']])
@@ -202,8 +212,9 @@ class User extends Person implements IUser
             return password_verify((string) $password, (string) $storedPassword);
         }
         if (SHA1((string) $password) == $storedPassword) {
+            // same password, newer hash: not a change of password
             $wasDirty = $this->isDirty;
-            $this->setClearPassword($password);
+            $this->storeClearPassword($password);
             if (!$wasDirty) {
                 $this->save();
             }
@@ -236,7 +247,24 @@ class User extends Person implements IUser
         return is_string($storedPassword) ? $storedPassword : (string) $this->getValue('Password');
     }
 
-    public function setClearPassword($password)
+    /**
+     * Set the password. Once an account has been locked it cannot go back to
+     * a password it has had before, whoever sets it.
+     *
+     * @throws PreviousPasswordException
+     *
+     * @see specs/behaviors/account-lock.md#previous-passwords
+     */
+    public function setClearPassword(#[\SensitiveParameter] $password)
+    {
+        if (!$this->getValue('isPhantom') && AccountLocker::isPreviousPassword($this, (string) $password)) {
+            throw new PreviousPasswordException();
+        }
+
+        $this->storeClearPassword($password);
+    }
+
+    protected function storeClearPassword(#[\SensitiveParameter] $password): void
     {
         $this->Password = password_hash((string) $password, PASSWORD_DEFAULT);
         $this->TemporaryPassword = null;
