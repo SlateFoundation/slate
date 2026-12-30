@@ -19,7 +19,7 @@
         <input type="hidden" name="returnUrl" value="{refill field=returnUrl default=$returnUrl}">
 
         <fieldset class="shrink">
-            {field inputName=password type=password label='New Password' required=true attribs='autofocus'}
+            {field inputName=password type=password label='New Password' required=true hint=Slate\People\PasswordRequirements::describe() attribs='autofocus'}
             {field inputName=passwordConfirm type=password label='Confirm' required=true hint='Type the same password twice to confirm it'}
 
             <div class="submit-area">

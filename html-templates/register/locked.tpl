@@ -19,7 +19,7 @@
         <fieldset class="shrink">
             {field inputName=username label='Username' required=true default=$username}
             {field inputName=code label='6 digit code' required=true attribs='inputmode="numeric" autocomplete="one-time-code" maxlength="7"'}
-            {field inputName=password type=password label='New Password' required=true attribs='autocomplete="new-password"'}
+            {field inputName=password type=password label='New Password' required=true hint=Slate\People\PasswordRequirements::describe() attribs='autocomplete="new-password"'}
             {field inputName=passwordConfirm type=password label='Confirm' required=true hint='Type the same password twice to confirm it' attribs='autocomplete="new-password"'}
 
             <div class="submit-area">

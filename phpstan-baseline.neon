@@ -577,12 +577,6 @@ parameters:
 			path: php-classes/Emergence/People/RegistrationRequestHandler.php
 
 		-
-			message: '#^Only booleans are allowed in an if condition, int given\.$#'
-			identifier: if.condNotBoolean
-			count: 1
-			path: php-classes/Emergence/People/RegistrationRequestHandler.php
-
-		-
 			message: '#^Access to an undefined property Emergence\\People\\Person\:\:\$ID\.$#'
 			identifier: property.notFound
 			count: 1
