@@ -9,7 +9,8 @@ use Emergence\Mailer\Mailer;
 use Emergence\People\Person;
 use Emergence\People\User;
 use Slate\People\AccountLock\AccountLocker;
-use Slate\People\AccountLock\PreviousPasswordException;
+use Slate\People\PasswordRequirements;
+use Slate\People\UnacceptablePasswordException;
 
 class InvitationsRequestHandler extends \RequestHandler
 {
@@ -220,19 +221,21 @@ class InvitationsRequestHandler extends \RequestHandler
             if (empty($_POST['Password']) || empty($_POST['PasswordConfirm']) || $_POST['Password'] != $_POST['PasswordConfirm']) {
                 $error = 'Please choose a password for your account and enter it twice, you either left a field blank or your entries did not match.';
             } else {
-
-                // promote person to user and set password
-                if ($Recipient->Class == Person::class) {
-                    $Recipient = $Recipient->changeClass($Invitation->UserClass);
-                }
-
-                if ($Recipient->AccountLevel == 'Contact') {
-                    $Recipient->AccountLevel = 'User';
-                }
-
                 try {
+                    // before promoting, which saves the person
+                    PasswordRequirements::check((string) $_POST['Password']);
+
+                    // promote person to user and set password
+                    if ($Recipient->Class == Person::class) {
+                        $Recipient = $Recipient->changeClass($Invitation->UserClass);
+                    }
+
+                    if ($Recipient->AccountLevel == 'Contact') {
+                        $Recipient->AccountLevel = 'User';
+                    }
+
                     $Recipient->setClearPassword($_POST['Password']);
-                } catch (PreviousPasswordException $e) {
+                } catch (UnacceptablePasswordException $e) {
                     $error = $e->getMessage();
                 }
             }

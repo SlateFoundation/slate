@@ -7,6 +7,8 @@ use HandleBehavior;
 use Emergence\Logger;
 use Slate\People\AccountLock\AccountLocker;
 use Slate\People\AccountLock\PreviousPasswordException;
+use Slate\People\PasswordRequirements;
+use Slate\People\UnacceptablePasswordException;
 
 class User extends Person implements IUser
 {
@@ -248,15 +250,19 @@ class User extends Person implements IUser
     }
 
     /**
-     * Set the password. Once an account has been locked it cannot go back to
-     * a password it has had before, whoever sets it.
+     * Set the password. Refuses one that does not meet the site's
+     * requirements, and one that an account has had before once it has been
+     * locked, whoever sets it.
      *
-     * @throws PreviousPasswordException
+     * @throws UnacceptablePasswordException
      *
+     * @see specs/behaviors/password-requirements.md
      * @see specs/behaviors/account-lock.md#previous-passwords
      */
     public function setClearPassword(#[\SensitiveParameter] $password)
     {
+        PasswordRequirements::check((string) $password);
+
         if (!$this->getValue('isPhantom') && AccountLocker::isPreviousPassword($this, (string) $password)) {
             throw new PreviousPasswordException();
         }
@@ -335,6 +341,12 @@ class User extends Person implements IUser
 
     public static function generatePassword($length = 8)
     {
+        $requirements = PasswordRequirements::get();
+
+        if ($requirements !== null) {
+            $length = min(max($length, $requirements['minLength']), $requirements['maxLength'] ?? PHP_INT_MAX);
+        }
+
         $chars = ['2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'j', 'k', 'm', 'n', 'p', 'q', 'r', 's' ,'t', 'u', 'v', 'w', 'x', 'y', 'z'];
         $password = '';
 

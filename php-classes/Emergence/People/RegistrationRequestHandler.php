@@ -5,7 +5,8 @@ namespace Emergence\People;
 use LoginRequestHandler;
 use Slate\People\AccountLock\AccountLocker;
 use Slate\People\AccountLock\LockedAccountRequestHandler;
-use Slate\People\AccountLock\PreviousPasswordException;
+use Slate\People\PasswordRequirements;
+use Slate\People\UnacceptablePasswordException;
 
 class RegistrationRequestHandler extends \RequestHandler
 {
@@ -70,19 +71,26 @@ class RegistrationRequestHandler extends \RequestHandler
                 $User->PrimaryPostal = ContactPoint\Postal::fromString($_REQUEST['Postal'], $User);
             }
 
-            // save person fields
+            // save person fields; the password goes in below, as a hash
+            unset($requestFields['Password']);
             $User->setFields(array_merge($requestFields, [
                 'AccountLevel' => User::$fields['AccountLevel']['default']
             ], $overrideFields));
 
-            if (!empty($_REQUEST['Password'])) {
-                $User->setClearPassword($_REQUEST['Password']);
-            }
-
             // additional checks
             $additionalErrors = [];
-            if (empty($_REQUEST['Password']) || (strlen($_REQUEST['Password']) < User::$minPasswordLength)) {
-                $additionalErrors['Password'] = 'Password must be at least '.User::$minPasswordLength.' characters long.';
+            $minPasswordLength = PasswordRequirements::getMinLength();
+
+            if (!empty($_REQUEST['Password'])) {
+                try {
+                    $User->setClearPassword($_REQUEST['Password']);
+                } catch (UnacceptablePasswordException $e) {
+                    $additionalErrors['Password'] = $e->getMessage();
+                }
+            }
+
+            if (empty($_REQUEST['Password']) || (strlen($_REQUEST['Password']) < $minPasswordLength)) {
+                $additionalErrors['Password'] = 'Password must be at least '.$minPasswordLength.' characters long.';
             } elseif (empty($_REQUEST['PasswordConfirm']) || ($_REQUEST['Password'] != $_REQUEST['PasswordConfirm'])) {
                 $additionalErrors['PasswordConfirm'] = 'Please enter your password a second time for confirmation.';
             }
@@ -117,7 +125,7 @@ class RegistrationRequestHandler extends \RequestHandler
                 ]);
             }
 
-            if (count($additionalErrors)) {
+            if ($additionalErrors !== []) {
                 $User->addValidationErrors($additionalErrors);
             }
 
@@ -183,8 +191,8 @@ class RegistrationRequestHandler extends \RequestHandler
         $returnUrl = LoginRequestHandler::getReturnUrl();
 
         if ($_SERVER['REQUEST_METHOD'] == 'POST') {
-            if (empty($_POST['password']) || (strlen($_POST['password']) < User::$minPasswordLength)) {
-                $error = 'Your new password must be at least '.User::$minPasswordLength.' characters long.';
+            if (empty($_POST['password']) || (strlen($_POST['password']) < PasswordRequirements::getMinLength())) {
+                $error = 'Your new password must be at least '.PasswordRequirements::getMinLength().' characters long.';
             } elseif (empty($_POST['passwordConfirm']) || ($_POST['password'] != $_POST['passwordConfirm'])) {
                 $error = 'Please enter your new password a second time for confirmation.';
             } else {
@@ -196,7 +204,7 @@ class RegistrationRequestHandler extends \RequestHandler
                         'success' => true,
                         'returnUrl' => $returnUrl
                     ]);
-                } catch (PreviousPasswordException $e) {
+                } catch (UnacceptablePasswordException $e) {
                     $error = $e->getMessage();
                 }
             }

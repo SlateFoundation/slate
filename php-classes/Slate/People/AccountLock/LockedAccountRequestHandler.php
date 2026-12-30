@@ -7,6 +7,8 @@ namespace Slate\People\AccountLock;
 use Emergence\EventBus;
 use Emergence\Logger;
 use Emergence\People\User;
+use Slate\People\PasswordRequirements;
+use Slate\People\UnacceptablePasswordException;
 
 /**
  * The locked screen and its unlock form, at /register/locked -- wired in
@@ -50,8 +52,8 @@ class LockedAccountRequestHandler extends \RequestHandler
             return static::respondFailure('Enter your username and the 6 digit code from your advisor.', $username);
         }
 
-        if (strlen($input['password']) < User::$minPasswordLength) {
-            return static::respondFailure('Your new password must be at least '.User::$minPasswordLength.' characters long.', $username);
+        if (strlen($input['password']) < PasswordRequirements::getMinLength()) {
+            return static::respondFailure('Your new password must be at least '.PasswordRequirements::getMinLength().' characters long.', $username);
         }
 
         if ($input['password'] !== $input['passwordConfirm']) {
@@ -59,8 +61,11 @@ class LockedAccountRequestHandler extends \RequestHandler
         }
 
         try {
+            // before redeeming, which claims a try
+            PasswordRequirements::check($input['password']);
+
             $User = AccountLocker::redeemCode($username, $code, $input['password']);
-        } catch (PreviousPasswordException $e) {
+        } catch (UnacceptablePasswordException $e) {
             return static::respondFailure($e->getMessage(), $username);
         } catch (\Throwable $e) {
             Logger::getLogger()->error('Could not save the new password of a locked account', [

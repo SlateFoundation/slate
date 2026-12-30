@@ -87,7 +87,7 @@
                     <fieldset class="stretch">
                         <h2 class="legend title-3">Change Password</h2>
                         {field inputName="OldPassword" label="Old Password" type="password"}
-                        {field inputName="Password" label="New Password" type="password"}
+                        {field inputName="Password" label="New Password" type="password" hint=Slate\People\PasswordRequirements::describe()}
                         {field inputName="PasswordConfirm" label="New Password (Confirm)" type="password"}
 
                         <div class="submit-area">

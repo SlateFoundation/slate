@@ -11,6 +11,7 @@ use Emergence\Mailer\Mailer;
 use Emergence\People\User;
 use Emergence\Site\Client;
 use Slate\People\Student;
+use Slate\People\UnacceptablePasswordException;
 
 /**
  * Locks a person's account when someone else may be using it, and lets them
@@ -252,7 +253,7 @@ class AccountLocker
      * Every failure of the username or code returns null, so that the caller
      * cannot tell them apart.
      *
-     * @throws PreviousPasswordException when the code is right but the password is not acceptable; the code stays usable
+     * @throws UnacceptablePasswordException when the code is right but the password is not acceptable; the code stays usable
      */
     public static function redeemCode(
         string $username,

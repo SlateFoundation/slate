@@ -16,6 +16,8 @@
             <label class="field password-field is-required">
                 <span class="field-label">Password</span>
                 <input type="password" class="field-control" name="Password" required>
+                {$passwordRequirements = Slate\People\PasswordRequirements::describe()}
+                {if $passwordRequirements}<p class="hint">{$passwordRequirements|escape}</p>{/if}
             </label>
 
             <label class="field password-field is-required">
