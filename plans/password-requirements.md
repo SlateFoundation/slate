@@ -45,14 +45,20 @@ expiry, and applying requirements to existing passwords.
 
 ## Validation
 
-- [ ] Without requirements every page behaves as before
-- [ ] Each place in the spec's table refuses, says why, and changes nothing
-- [ ] An existing short password still logs in, also with an old hash
-- [ ] Generated passwords fit
-- [ ] The password is in no message or trace
-- [ ] Lint, Rector, PHPStan, Psalm and PHP-CS-Fixer pass as `quality.yml`
+- [x] Without requirements every page behaves as before
+- [x] Each place in the spec's table refuses, says why, and changes nothing
+- [x] An existing short password still logs in, also with an old hash
+- [x] Generated passwords fit
+- [x] The password is in no message or trace
+- [x] Lint, Rector, PHPStan, Psalm and PHP-CS-Fixer pass as `quality.yml`
       runs them
-- [ ] `quality` and `test-e2e` checks green on the PR
+- [x] `quality` and `test-e2e` checks green on the PR
+- [ ] `slate.read-write/People/PasswordRequirementsTest.php` passes on a
+      composed site
+
+The page handlers and the import were checked locally against stubs of the
+framework, and the template tags with its Dwoo. No composed site with
+requirements on has been tried.
 
 ## Risks / unknowns
 
