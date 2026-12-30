@@ -86,4 +86,26 @@ describe('SlateAdmin: People', () => {
             });
         });
     });
+
+    it('Export requests the current search results', () => {
+        cy.loginAs();
+        cy.visit('/manage#people/search/teacher');
+
+        cy.get('.x-grid-item', { timeout: 20000 });
+
+        cy.window().then((win) => {
+            cy.stub(win, 'open').as('windowOpen');
+        });
+
+        cy.withExt().then(({ extQuerySelector }) => {
+            const item = extQuerySelector('people-grid #exportResultsBtn').getMenu().down('[exportFormat=json]');
+
+            item.fireEvent('click', item);
+        });
+
+        cy.get('@windowOpen').should('be.calledOnce').its('firstCall.args.0')
+            .should('contain', '/people?')
+            .and('contain', 'format=json')
+            .and('contain', 'q=teacher');
+    });
 });
