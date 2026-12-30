@@ -40,7 +40,7 @@ Ext.define('SlateAdmin.controller.people.Export', {
             exportFormat = menuItem.exportFormat,
             params = Ext.applyIf({
                 format: exportFormat
-            }, Ext.getStore('People').getProxy().extraParams),
+            }, Ext.getStore('people.People').getProxy().extraParams),
             url;
 
         if (exportFormat == 'json') {
