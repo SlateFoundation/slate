@@ -222,7 +222,9 @@ class Message extends \VersionedRecord
                 return $Recipient->Person->EmailRecipient;
             }
             $Email = \Emergence\People\ContactPoint\Email::getByID($Recipient->EmailContactID);
-            return $Email->toRecipientString();
+
+            // the contact point may have been deleted since it was recorded
+            return $Email ? $Email->toRecipientString() : $Recipient->Person->EmailRecipient;
         }, $recipients);
     }
 

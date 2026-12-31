@@ -74,3 +74,10 @@ attempt. Recipients already `sent` are not mailed again.
 - **The request does not change error handling.** Sending a note does not
   raise the request's error reporting level, so a notice or deprecation
   later in the request cannot turn into a failure after the mail went out.
+- **A recipient's address can be missing.** A recipient whose address was
+  never recorded, or whose contact point has since been deleted, is treated as
+  having the person's current primary email. The note's recipient list
+  (`GET /notes/progress/recipients`) shows that address, or none when the
+  person has no email, and still shows the recipient's status. Such a
+  recipient does not stop the list from loading or the note from being sent
+  to someone else.
