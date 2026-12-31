@@ -245,7 +245,12 @@ class NotesRequestHandler extends \Emergence\CRM\MessagesRequestHandler
         if (!empty($options['recipients']) && !empty($options['recipients'][$Person->ID])) {
             $Recipient = $options['recipients'][$Person->ID]['Recipient'];
 
-            $data['Email'] = $Recipient->EmailContact->toString();
+            // the address may never have been recorded or its contact point
+            // since deleted; keep the person's primary email in that case
+            if ($Recipient->EmailContact) {
+                $data['Email'] = $Recipient->EmailContact->toString();
+            }
+
             $data['Status'] = $Recipient->Status;
 
             $options['recipients'][$Person->ID]['matched'] = true;

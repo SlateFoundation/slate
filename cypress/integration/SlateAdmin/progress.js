@@ -367,5 +367,54 @@ describe('SlateAdmin: Progress reports', () => {
                 mailCount().should('eq', 1);
             });
         });
+
+        // Only secondary or test-made addresses are deleted: the database
+        // reset does not clear the site's cache of people's primary emails.
+        it('A progress note whose recipients\' contact points were deleted still lists and sends', () => {
+            const secondaryEmail = 'slate+student-secondary@example.org',
+                onlyEmail = 'slate+student4-only@example.org';
+
+            function deleteEmail(personId, address) {
+                cy.request(`/contact-points?format=json&person=${personId}`).its('body.data').then((points) => {
+                    const point = points.find(candidate => candidate.Data === address);
+
+                    expect(point, `contact point for ${address}`).to.be.ok;
+                    cy.request('POST', `/contact-points/${point.ID}/delete?format=json`);
+                });
+            }
+
+            function listedRecipient(noteId, personId) {
+                return cy.request(`/notes/progress/recipients?format=json&messageID=${noteId}`).its('body.data').then((recipients) => {
+                    const { Email, Status } = recipients.find(recipient => recipient.PersonID === personId);
+
+                    return { Email, Status };
+                });
+            }
+
+            useMailTransport('accept');
+
+            createNote(studentId).then((noteId) => {
+                sendNote(noteId, [
+                    { PersonID: studentId, Email: secondaryEmail },
+                    { PersonID: noEmailPersonId, Email: onlyEmail }
+                ]).its('body.success').should('be.true');
+                listedRecipient(noteId, studentId).should('deep.eq', { Email: secondaryEmail, Status: 'sent' });
+                listedRecipient(noteId, noEmailPersonId).should('deep.eq', { Email: onlyEmail, Status: 'sent' });
+
+                deleteEmail(studentId, secondaryEmail);
+                deleteEmail(noEmailPersonId, onlyEmail);
+
+                // the primary email is listed instead, or none if there is none
+                listedRecipient(noteId, studentId).should('deep.eq', { Email: 'slate+student@example.org', Status: 'sent' });
+                listedRecipient(noteId, noEmailPersonId).should('deep.eq', { Email: null, Status: 'sent' });
+
+                // the note can still be sent to someone else
+                sendNote(noteId, [{ PersonID: 6, Email: 'slate+student2@example.org' }]).then((response) => {
+                    expect(response.status).to.eq(200);
+                    expect(response.body.success).to.be.true;
+                });
+                mailCount().should('eq', 2);
+            });
+        });
     });
 });
