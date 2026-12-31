@@ -6,13 +6,11 @@ use Slate;
 use Slate\Term;
 use Slate\Courses\Section;
 use Slate\People\Student;
-
 use DB;
 use JSON;
 use Emergence\People\Person;
 use Emergence\People\PeopleRequestHandler;
 use Emergence\Mailer\Mailer;
-
 
 abstract class AbstractSectionTermReportsRequestHandler extends \RecordsRequestHandler
 {
@@ -33,7 +31,7 @@ abstract class AbstractSectionTermReportsRequestHandler extends \RecordsRequestH
 
     public static function handleRecordsRequest($action = false)
     {
-        switch ($action ? $action : $action = static::shiftPath()) {
+        switch ($action ?: $action = static::shiftPath()) {
             case '*authors':
                 return static::handleAuthorsRequest();
             case '*emails':
@@ -93,11 +91,11 @@ abstract class AbstractSectionTermReportsRequestHandler extends \RecordsRequestH
             $emailsCount = 0;
             $recipientsCount = 0;
 
-            foreach ($emails AS $email) {
+            foreach ($emails as $email) {
 
                 // compile reports
                 $reports = [];
-                foreach ($email['reports'] AS $reportId) {
+                foreach ($email['reports'] as $reportId) {
                     $Report = $recordClass::getByID($reportId);
 
                     if ($Report->Status == 'published') {
@@ -106,23 +104,24 @@ abstract class AbstractSectionTermReportsRequestHandler extends \RecordsRequestH
                 }
 
                 $recipientEmails = [];
-                foreach ($email['recipients'] AS $recipientId) {
+                foreach ($email['recipients'] as $recipientId) {
                     $Person = Person::getByID($recipientId);
-
-                    if (!$Person || !$Person->PrimaryEmail) {
+                    if (!$Person) {
+                        continue;
+                    }
+                    if (!$Person->PrimaryEmail) {
                         continue;
                     }
 
                     $recipientEmails[] = $Person->PrimaryEmail;
                 }
 
-                // filter out any unavailable recipients
-                $recipientsCount += count($recipientEmails);
-
-                // skip if no recipients
-                if ($recipientsCount == 0) {
+                // skip this email if none of its recipients has an address
+                if (count($recipientEmails) === 0) {
                     continue;
                 }
+
+                $recipientsCount += count($recipientEmails);
 
                 // prepare template data
                 $emailData = static::getEmailTemplateData($reports);
@@ -130,7 +129,7 @@ abstract class AbstractSectionTermReportsRequestHandler extends \RecordsRequestH
                 // add central achieve recipient
                 // TODO: make this configurable
                 if (Slate::$userEmailDomain) {
-                    if (count($emailData['students']) == 1) {
+                    if (count($emailData['students']) === 1) {
                         $recipientEmails[] = 'progress+'.$emailData['students'][0]->Username.'@'.Slate::$userEmailDomain;
                     } else {
                         $recipientEmails[] = 'progress@'.Slate::$userEmailDomain;
@@ -143,11 +142,12 @@ abstract class AbstractSectionTermReportsRequestHandler extends \RecordsRequestH
                     $recipientEmailStrings[] = is_string($recipientEmail) ? $recipientEmail : $recipientEmail->toRecipientString();
                 }
 
-                // send email
-                $sent = Mailer::sendFromTemplate(implode(', ', $recipientEmailStrings), static::getTemplateName($recordClass::$pluralNoun), $emailData);
-                $emailsCount += $sent;
+                // send email; mailers have returned a bool or an API response
+                // array, so read the result only as success or failure
+                $sent = (bool) Mailer::sendFromTemplate(implode(', ', $recipientEmailStrings), static::getTemplateName($recordClass::$pluralNoun), $emailData);
 
-                // save receipts
+                // save receipts before anything else can fail, so a sent
+                // email is never left unrecorded and offered for resending
                 foreach ($recipientEmails as $recipientEmail) {
                     if (is_string($recipientEmail)) {
                         continue;
@@ -159,10 +159,14 @@ abstract class AbstractSectionTermReportsRequestHandler extends \RecordsRequestH
                                 'StudentID' => $Student->ID,
                                 'TermID' => $Term->ID,
                                 'EmailContactID' => $recipientEmail->ID,
-                                'Status' => $sent > 0 ? 'sent' : 'failed'
+                                'Status' => $sent ? 'sent' : 'failed'
                             ], true);
                         }
                     }
+                }
+
+                if ($sent) {
+                    $emailsCount++;
                 }
             }
 
@@ -194,7 +198,7 @@ abstract class AbstractSectionTermReportsRequestHandler extends \RecordsRequestH
 
         // group interims by student
         $students = [];
-        foreach ($reports AS $Report) {
+        foreach ($reports as $Report) {
             if (!isset($students[$Report->StudentID])) {
                 $students[$Report->StudentID] = [
                     'student' => $Report->Student,
@@ -208,7 +212,7 @@ abstract class AbstractSectionTermReportsRequestHandler extends \RecordsRequestH
 
 
         // collect recipients
-        foreach ($students AS &$student) {
+        foreach ($students as &$student) {
             $sentRecipients = $recipientClass::getAllByWhere([
                 'StudentID' => $student['student']->ID,
                 'TermID' => $conditions['TermID']
@@ -240,7 +244,7 @@ abstract class AbstractSectionTermReportsRequestHandler extends \RecordsRequestH
             }
 
             if (in_array('guardians', $recipients)) {
-                foreach ($student['student']->GuardianRelationships AS $GuardianRelationship) {
+                foreach ($student['student']->GuardianRelationships as $GuardianRelationship) {
                     if (!$GuardianRelationship->RelatedPerson->Email) {
                         continue;
                     }
@@ -279,7 +283,7 @@ abstract class AbstractSectionTermReportsRequestHandler extends \RecordsRequestH
             $reportIds = explode(',', $_REQUEST['reports']);
         }
 
-        $reportIds = array_filter($reportIds, 'is_numeric');
+        $reportIds = array_filter($reportIds, is_numeric(...));
 
         if (!count($reportIds)) {
             die('No reports specified');
@@ -310,7 +314,7 @@ abstract class AbstractSectionTermReportsRequestHandler extends \RecordsRequestH
         $terms = [];
         $students = [];
 
-        foreach ($reports AS $Report) {
+        foreach ($reports as $Report) {
             if (!in_array($Report->Term, $terms)) {
                 $terms[] = $Report->Term;
             }
@@ -359,7 +363,7 @@ abstract class AbstractSectionTermReportsRequestHandler extends \RecordsRequestH
                 ]
             );
 
-            $conditions[] = 'StudentID IN ('.(count($advisorStudentIds) ? implode(',', $advisorStudentIds) : 'NULL').')';
+            $conditions[] = 'StudentID IN ('.(count($advisorStudentIds) > 0 ? implode(',', $advisorStudentIds) : 'NULL').')';
             $responseData['advisor'] = $Advisor;
         }
 
@@ -422,14 +426,14 @@ abstract class AbstractSectionTermReportsRequestHandler extends \RecordsRequestH
             $studentIds = [];
 
             try {
-                foreach (Student::getAllByListIdentifier($_REQUEST['students']) AS $Student) {
+                foreach (Student::getAllByListIdentifier($_REQUEST['students']) as $Student) {
                     $studentIds[] = $Student->ID;
                 }
             } catch (\Exception $e) {
                 return static::throwNotFoundError('Unable to load students list: ' . $e->getMessage());
             }
 
-            $conditions[] = sprintf('StudentID IN (%s)', count($studentIds) ? join(',', $studentIds) : '0');
+            $conditions[] = sprintf('StudentID IN (%s)', count($studentIds) ? implode(',', $studentIds) : '0');
         }
 
 

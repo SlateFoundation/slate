@@ -4,14 +4,16 @@ namespace Slate\People;
 
 use ActiveRecord;
 use Emergence\People\Person;
+use Emergence\CMS\BlogPost;
 use Emergence\People\GuardianRelationship;
 use Emergence\People\Groups\Group;
-
 use Slate\Term;
 use Slate\TermsRequestHandler;
 use Slate\RecordsRequestHandler as SlateRecordsRequestHandler;
 use Slate\Courses\Section;
 use Slate\Courses\SectionParticipant;
+use Slate\People\AccountLock\AccountLockRequestHandler;
+use Slate\People\Merge\MergeRequestHandler;
 
 class PeopleRequestHandler extends \PeopleRequestHandler
 {
@@ -23,9 +25,15 @@ class PeopleRequestHandler extends \PeopleRequestHandler
     ];
     public static $accountLevelBrowse = 'User';
 
+    /**
+     * Most recent posts shown on a person's profile page; the rest are
+     * linked (the blog index filtered to the author)
+     */
+    public static $profileBlogPostsLimit = 10;
+
     public static function handleRecordsRequest($action = false)
     {
-        switch ($action ? $action : $action = static::shiftPath()) {
+        switch ($action ?: $action = static::shiftPath()) {
             case '*advisors':
                 $GLOBALS['Session']->requireAuthentication();
 
@@ -42,6 +50,11 @@ class PeopleRequestHandler extends \PeopleRequestHandler
                 return static::handleStudentsRequest();
             case '*student-lists':
                 return static::handleStudentListsRequest();
+            case 'merge':
+                // note: no leading '*' -- unlike the other collection-level
+                // keywords here, the path is a literal contract in
+                // specs/api/person-merge.md (`/people/merge/...`)
+                return MergeRequestHandler::handleRequest();
             default:
                 return parent::handleRecordsRequest($action);
         }
@@ -73,9 +86,7 @@ class PeopleRequestHandler extends \PeopleRequestHandler
 
         if (is_array($students = SlateRecordsRequestHandler::getRequestedStudents('list'))) {
             $conditions['ID'] = [
-                'values' => array_map(function ($Student) {
-                    return $Student->ID;
-                }, $students)
+                'values' => array_map(fn ($Student) => $Student->ID, $students)
             ];
         }
 
@@ -122,10 +133,8 @@ class PeopleRequestHandler extends \PeopleRequestHandler
                 if (!$Term = Term::getClosest()) {
                     return static::throwInvalidRequestError('no current term found');
                 }
-            } else {
-                if (!$Term = TermsRequestHandler::getRecordByHandle($_GET['term'])) {
-                    return static::throwNotFoundError('requested term not found');
-                }
+            } elseif (!$Term = TermsRequestHandler::getRecordByHandle($_GET['term'])) {
+                return static::throwNotFoundError('requested term not found');
             }
 
             $sections = Section::getAllByWhere([
@@ -199,23 +208,49 @@ class PeopleRequestHandler extends \PeopleRequestHandler
 
     public static function handleRecordRequest(ActiveRecord $Person, $action = false)
     {
-        switch ($action ? $action : $action = static::shiftPath()) {
+        switch ($action ?: $action = static::shiftPath()) {
             case 'courses':
                 return static::handleCoursesRequest($Person);
+            case 'lock':
+            case 'unlock':
+                return AccountLockRequestHandler::handlePersonRequest($Person, (string) $action);
             default:
                 return parent::handleRecordRequest($Person, $action);
         }
+    }
+
+    /**
+     * The person's most recent published posts for their profile page, with
+     * what each renders loaded up front
+     *
+     * @return array{posts: BlogPost[], more: bool, moreUrl: string}
+     */
+    public static function getProfileBlogPosts(Person $Person)
+    {
+        $limit = static::$profileBlogPostsLimit;
+
+        // one past the limit tells whether there are more, without a COUNT
+        $posts = BlogPost::getAllPublishedByAuthor($Person, $limit ? ['limit' => $limit + 1] : []);
+        $more = $limit && count($posts) > $limit;
+
+        if ($more) {
+            $posts = array_slice($posts, 0, $limit);
+        }
+
+        BlogPost::prefetchForDisplay($posts);
+
+        return [
+            'posts' => $posts,
+            'more' => $more,
+            'moreUrl' => '/blog?'.http_build_query(['AuthorID' => $Person->getValue('ID')])
+        ];
     }
 
     public static function handleCoursesRequest(Person $Person)
     {
         $GLOBALS['Session']->requireAccountLevel('Staff');
 
-        if (!empty($_REQUEST['termID'])) {
-            $Term = Term::getByID($_REQUEST['termID']);
-        } else {
-            $Term = Term::getClosest();
-        }
+        $Term = empty($_REQUEST['termID']) ? Term::getClosest() : Term::getByID($_REQUEST['termID']);
 
         if (!$Term) {
             return static::throwNotFoundError('Term not found');
@@ -223,8 +258,8 @@ class PeopleRequestHandler extends \PeopleRequestHandler
 
         return static::respond('sections', [
             'data' => Section::getAllByQuery(
-                'SELECT sections.* FROM `%s` participants INNER JOIN `%s` sections ON (participants.CourseSectionID = sections.ID) WHERE sections.Status = "Live" AND participants.PersonID = %u AND sections.TermID IN (%s)'
-                ,[
+                'SELECT sections.* FROM `%s` participants INNER JOIN `%s` sections ON (participants.CourseSectionID = sections.ID) WHERE sections.Status = "Live" AND participants.PersonID = %u AND sections.TermID IN (%s)',
+                [
                     SectionParticipant::$tableName
                     ,Section::$tableName
                     ,$Person->ID

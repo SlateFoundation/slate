@@ -8,6 +8,9 @@ use Slate;
 use Emergence\Mailer\Mailer;
 use Emergence\People\Person;
 use Emergence\People\User;
+use Slate\People\AccountLock\AccountLocker;
+use Slate\People\PasswordRequirements;
+use Slate\People\UnacceptablePasswordException;
 
 class InvitationsRequestHandler extends \RequestHandler
 {
@@ -131,7 +134,7 @@ class InvitationsRequestHandler extends \RequestHandler
 
         // pre-flight loop over people to ensure they're all valid
         $people = [];
-        foreach ($requestData['people'] AS $invitation) {
+        foreach ($requestData['people'] as $invitation) {
             if (is_numeric($invitation)) {
                 $invitation = [
                     'PersonID' => $invitation,
@@ -154,7 +157,7 @@ class InvitationsRequestHandler extends \RequestHandler
         }
 
         // create and send invitations
-        foreach ($people AS $invitationData) {
+        foreach ($people as $invitationData) {
             // try to find an existing pending invitation first
             $Invitation = $invitationClass::getByWhere([
                 'RecipientID' => $invitationData['Recipient']->ID,
@@ -204,6 +207,10 @@ class InvitationsRequestHandler extends \RequestHandler
             }
 
             $Recipient = $Invitation->Recipient;
+
+            if (AccountLocker::isLocked((int) $Recipient->ID)) {
+                return static::throwError(AccountLocker::LOCKED_MESSAGE);
+            }
         } else {
             return static::throwNotFoundError('This invitation token was not found, please check that you have navigated to the entire URL that was sent to you.');
         }
@@ -214,17 +221,26 @@ class InvitationsRequestHandler extends \RequestHandler
             if (empty($_POST['Password']) || empty($_POST['PasswordConfirm']) || $_POST['Password'] != $_POST['PasswordConfirm']) {
                 $error = 'Please choose a password for your account and enter it twice, you either left a field blank or your entries did not match.';
             } else {
+                try {
+                    // before promoting, which saves the person
+                    PasswordRequirements::check((string) $_POST['Password']);
 
-                // promote person to user and set password
-                if ($Recipient->Class == Person::class) {
-                    $Recipient = $Recipient->changeClass($Invitation->UserClass);
+                    // promote person to user and set password
+                    if ($Recipient->Class == Person::class) {
+                        $Recipient = $Recipient->changeClass($Invitation->UserClass);
+                    }
+
+                    if ($Recipient->AccountLevel == 'Contact') {
+                        $Recipient->AccountLevel = 'User';
+                    }
+
+                    $Recipient->setClearPassword($_POST['Password']);
+                } catch (UnacceptablePasswordException $e) {
+                    $error = $e->getMessage();
                 }
+            }
 
-                if ($Recipient->AccountLevel == 'Contact') {
-                    $Recipient->AccountLevel = 'User';
-                }
-
-                $Recipient->setClearPassword($_POST['Password']);
+            if (!$error) {
                 $Recipient->save();
 
                 // consume invitation
@@ -256,9 +272,7 @@ class InvitationsRequestHandler extends \RequestHandler
 
         return str_ireplace(
             array_map(
-                function($key) {
-                    return '{'.$key.'}';
-                },
+                fn (int|string $key) => '{'.$key.'}',
                 array_keys($messageVariables)
             ),
             array_values($messageVariables),
@@ -275,7 +289,8 @@ class InvitationsRequestHandler extends \RequestHandler
         }
 
         $hostname = Site::getConfig('primary_hostname');
-        $messageVariables = array_merge($messageVariables, [
+
+        return array_merge($messageVariables, [
             'schoolName' => Slate::$schoolName,
             'schoolAbbr' => Slate::$schoolAbbr,
             'siteSlogan' => Slate::$siteSlogan,
@@ -286,7 +301,5 @@ class InvitationsRequestHandler extends \RequestHandler
             'websiteHostname' => $hostname,
             'websiteLink' => '<a href="http://'.$hostname.'">'.$hostname.'</a>'
         ]);
-
-        return $messageVariables;
     }
 }

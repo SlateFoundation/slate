@@ -3,8 +3,9 @@ Ext.define('SlateAdmin.controller.people.Progress', {
     requires: [
         'Ext.window.MessageBox',
 
-        /* global SlateAdmin */
-        'SlateAdmin.API'
+        /* globals Slate, SlateAdmin */
+        'Slate.API',
+        'SlateAdmin.util.Downloads'
     ],
 
 
@@ -27,12 +28,7 @@ Ext.define('SlateAdmin.controller.people.Progress', {
     refs: {
         peopleManager: 'people-manager',
 
-        progressPanel: {
-            selector: 'people-details-progress',
-            autoCreate: true,
-
-            xtype: 'people-details-progress'
-        },
+        progressPanel: 'people-details-progress',
         progressList: 'people-details-progress dataview',
         classesSelector: 'people-details-progress #classesSelector',
         termSelector: 'people-details-progress #termSelector',
@@ -57,9 +53,6 @@ Ext.define('SlateAdmin.controller.people.Progress', {
     },
 
     control: {
-        'people-manager #detailTabs': {
-            beforerender: 'onBeforeTabsRender'
-        },
         'people-details-progress': {
             personloaded: 'onPersonLoaded'
         },
@@ -109,10 +102,6 @@ Ext.define('SlateAdmin.controller.people.Progress', {
     },
 
     // event handlers
-    onBeforeTabsRender: function (detailTabs) {
-        detailTabs.add(this.getProgressPanel());
-    },
-
     onPersonLoaded: function (progressPanel, person) {
         var me = this,
             progressProxy = me.getPeopleProgressReportsStore().getProxy();
@@ -317,7 +306,7 @@ Ext.define('SlateAdmin.controller.people.Progress', {
                 msg: 'Preparing PDF, please wait, this may take a minute&hellip;'
             });
 
-            SlateAdmin.API.downloadFile('/progress?' + Ext.Object.toQueryString(params), function () {
+            SlateAdmin.util.Downloads.downloadFile('/progress?' + Ext.Object.toQueryString(params), function () {
                 reportsPanel.setLoading(false);
             });
         });
@@ -326,7 +315,7 @@ Ext.define('SlateAdmin.controller.people.Progress', {
     onListLaunchBrowserClick: function() {
         var params = this.getPeopleProgressReportsStore().getProxy().getExtraParams();
 
-        window.open(SlateAdmin.API.buildUrl('/progress?' + Ext.Object.toQueryString(params)));
+        window.open(Slate.API.buildUrl('/progress?' + Ext.Object.toQueryString(params)));
     },
 
     onProgressRecordClick: function (view, record) {
@@ -466,7 +455,7 @@ Ext.define('SlateAdmin.controller.people.Progress', {
             return recipientData;
         });
 
-        SlateAdmin.API.request({
+        Slate.API.request({
             url: '/notes/' + record.get('ID') + '/recipients',
             method: 'POST',
             jsonData: {

@@ -1,4 +1,3 @@
-/* jslint browser: true, undef: true *//* global Ext*/
 /**
  * people.Contacts controller
  */
@@ -31,20 +30,12 @@ Ext.define('SlateAdmin.controller.people.Contacts', {
     ],
 
     refs: {
-        contactsPanel: {
-            selector: 'people-details-contacts',
-            autoCreate: true,
-
-            xtype: 'people-details-contacts'
-        },
+        contactsPanel: 'people-details-contacts',
         relationshipsList: 'people-details-contacts-list',
         contactsGrid: 'people-details-contacts grid#contactPoints'
     },
 
     control: {
-        'people-manager #detailTabs': {
-            beforerender: 'onBeforeTabsRender'
-        },
         'people-details-contacts': {
             personloaded: 'onPersonLoaded'
         },
@@ -58,10 +49,6 @@ Ext.define('SlateAdmin.controller.people.Contacts', {
 
 
     // event handlers
-    onBeforeTabsRender: function (detailTabs) {
-        detailTabs.add(this.getContactsPanel());
-    },
-
     onPersonLoaded: function (contactsPanel, person) {
         var me = this,
             contactPointTemplatesStore = me.getPeopleContactPointTemplatesStore(),
@@ -270,14 +257,12 @@ Ext.define('SlateAdmin.controller.people.Contacts', {
             loadedPerson = me.getContactsPanel().getLoadedPerson(),
             pointsStore = me.getContactsGrid().getStore(),
             templatesStore = me.getPeopleContactPointTemplatesStore(),
-            pointClasses = templatesStore.collect('class'),
-            pointClassesLen = pointClasses.length, i = 0, pointClass, phantomIndex;
+            pointClasses = templatesStore.collect('class');
 
         pointsStore.beginUpdate();
 
-        for (; i < pointClassesLen; i++) {
-            pointClass = pointClasses[i];
-            phantomIndex = pointsStore.findBy(function (record) {
+        Ext.Array.each(pointClasses, function (pointClass) {
+            var phantomIndex = pointsStore.findBy(function (record) {
                 return record.phantom && record.get('Class') == pointClass;
             });
 
@@ -287,8 +272,8 @@ Ext.define('SlateAdmin.controller.people.Contacts', {
                     PersonID: loadedPerson.getId()
                 });
             }
-        }
+        });
 
         pointsStore.endUpdate();
-    },
+    }
 });

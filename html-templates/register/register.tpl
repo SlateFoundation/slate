@@ -27,7 +27,7 @@
                 {field Username Username $errors.Username username '' '' true}
 
             <div class="inline-fields">
-                {field Password Password $errors.Password password '' '' true}
+                {field Password Password $errors.Password password '' Slate\People\PasswordRequirements::describe() true}
                 {field PasswordConfirm '(Confirm)' $errors.PasswordConfirm password '' '' true}
             </div>
 

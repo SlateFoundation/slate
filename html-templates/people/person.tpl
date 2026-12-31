@@ -18,19 +18,26 @@
                         {if $ownProfile || (ProfileRequestHandler::$accountLevelEditOthers && $.User->hasAccountLevel(ProfileRequestHandler::$accountLevelEditOthers))}
                             <a class="button" href="/profile{tif $.User->ID != $Person->ID ? cat('?person=', $Person->ID)}">Edit Profile</a>
                         {/if}
+                        {if !$ownProfile && $.Session->hasAccountLevel('Administrator') && $Person->isA('Emergence\People\User')}
+                            <a class="button" href="/people/{$Person->ID}/lock">Account Lock</a>
+                        {/if}
                         {if $ownProfile}
                             <a href="/blog/create" class="button primary">Create a Post</a>
                         {/if}
                     </div>
                 </header>
 
-                {foreach item=BlogPost from=Emergence\CMS\BlogPost::getAllPublishedByAuthor($Person)}
+                {$profilePosts = Slate\People\PeopleRequestHandler::getProfileBlogPosts($Person)}
+                {foreach item=BlogPost from=$profilePosts.posts}
                     {blogPost $BlogPost headingLevel=h3}
                 {foreachelse}
                     <p class="empty-text">No public blog posts yet. {if $ownProfile}<a href="/blog/create">Create a post.</a>{/if}</p>
                 {/foreach}
 
                 <footer class="page-footer">
+                    {if $profilePosts.more}
+                        <a href="{$profilePosts.moreUrl|escape}" class="button">All posts by {$Person->FullName|escape}&nbsp;&rarr;</a>
+                    {/if}
                     <a href="/blog/rss?AuthorID={$Person->ID}"><img src="{versioned_url img/rss.png}" width=14 height=14 alt="RSS"></a>
                 </footer>
             </div>

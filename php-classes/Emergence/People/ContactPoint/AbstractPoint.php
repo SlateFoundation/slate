@@ -22,14 +22,14 @@ abstract class AbstractPoint extends \VersionedRecord implements IContactPoint
     public static $collectionRoute = '/contact-points';
 
     // required for shared-table subclassing support
-    public static $rootClass = __CLASS__;
-    public static $defaultClass = __CLASS__;
+    public static $rootClass = self::class;
+    public static $defaultClass = self::class;
     public static $subClasses = [
-        'Emergence\People\ContactPoint\Email'
-        ,'Emergence\People\ContactPoint\Phone'
-        ,'Emergence\People\ContactPoint\Postal'
-        ,'Emergence\People\ContactPoint\Network'
-        ,'Emergence\People\ContactPoint\Link'
+        \Emergence\People\ContactPoint\Email::class
+        ,\Emergence\People\ContactPoint\Phone::class
+        ,\Emergence\People\ContactPoint\Postal::class
+        ,\Emergence\People\ContactPoint\Network::class
+        ,\Emergence\People\ContactPoint\Link::class
     ];
 
     public static $searchConditions = [
@@ -58,7 +58,7 @@ abstract class AbstractPoint extends \VersionedRecord implements IContactPoint
     public static $relationships = [
         'Person' => [
             'type' => 'one-one'
-            ,'class' => 'Person'
+            ,'class' => Person::class
         ]
     ];
 
@@ -77,7 +77,7 @@ abstract class AbstractPoint extends \VersionedRecord implements IContactPoint
     {
         $config = static::aggregateStackedConfig('templates');
 
-        foreach ($config AS $label => &$options) {
+        foreach ($config as &$options) {
             if (is_string($options)) {
                 $options = [
                     'class' => $options
@@ -85,7 +85,7 @@ abstract class AbstractPoint extends \VersionedRecord implements IContactPoint
             }
 
             if (!empty($options['alternateLabels'])) {
-                foreach ($options['alternateLabels'] AS $alternateLabel) {
+                foreach ($options['alternateLabels'] as $alternateLabel) {
                     $config[$alternateLabel] = $options;
                 }
                 unset($options['alternateLabels']);
@@ -180,7 +180,10 @@ abstract class AbstractPoint extends \VersionedRecord implements IContactPoint
     // standard IContactPoint implementations
     public function __toString()
     {
-        return $this->toString();
+        // toString() returns null for a point with no loaded data (e.g. a
+        // stored record whose Data is empty); PHP 8 throws a TypeError when
+        // __toString returns anything but a string, so cast it to ''
+        return (string) $this->toString();
     }
 
     public static function fromString($string, Person $Person = null, $autoSave = false)
@@ -188,7 +191,7 @@ abstract class AbstractPoint extends \VersionedRecord implements IContactPoint
         $instance = new static();
         $instance->loadString((string)$string);
 
-        if ($Person) {
+        if ($Person instanceof \Emergence\People\Person) {
             $instance->Person = $Person;
         }
 
@@ -204,7 +207,7 @@ abstract class AbstractPoint extends \VersionedRecord implements IContactPoint
         $instance = new static();
         $instance->unserialize($string);
 
-        if ($Person) {
+        if ($Person instanceof \Emergence\People\Person) {
             $instance->Person = $Person;
         }
 
@@ -252,7 +255,7 @@ abstract class AbstractPoint extends \VersionedRecord implements IContactPoint
     {
         return static::getByWhere([
             'PersonID' => $Person->ID
-            ,'Class' => $class ? $class : get_called_class()
+            ,'Class' => $class ?: static::class
         ]);
     }
 }

@@ -4,7 +4,8 @@ namespace Slate;
 
 use Cache;
 use DB;
-use HandleBehavior, NestingBehavior;
+use HandleBehavior;
+use NestingBehavior;
 
 class Term extends \VersionedRecord
 {
@@ -19,14 +20,18 @@ class Term extends \VersionedRecord
 
     // ActiveRecord configuration
     public static $tableName = 'terms';
+
+    // rows looked up by ID/handle are kept in the shared cache across
+    // requests; any write to the table through this instance retires them
+    public static $useCache = true;
     public static $singularNoun = 'term';
     public static $pluralNoun = 'terms';
     public static $collectionRoute = '/terms';
 
     // required for shared-table subclassing support
-    public static $rootClass = __CLASS__;
-    public static $defaultClass = __CLASS__;
-    public static $subClasses = [__CLASS__];
+    public static $rootClass = self::class;
+    public static $defaultClass = self::class;
+    public static $subClasses = [self::class];
 
     public static $fields = [
         'Title' => [
@@ -75,7 +80,7 @@ class Term extends \VersionedRecord
     public static $relationships = [
         'Parent' => [
             'type' => 'one-one'
-            ,'class' => __CLASS__
+            ,'class' => self::class
         ]
     ];
 
@@ -93,6 +98,24 @@ class Term extends \VersionedRecord
     ];
 
     public static function getClosest()
+    {
+        // asked several times per request (the sections directory, term
+        // filters): look it up once, again only after a write to terms
+        static $closest = null;
+        $generation = DB::getWriteGeneration(static::$tableName);
+
+        if ($closest !== null && $closest['generation'] === $generation && $closest['date'] === date('Y-m-d')) {
+            return $closest['term'];
+        }
+
+        $Term = static::findClosest();
+
+        $closest = ['generation' => $generation, 'date' => date('Y-m-d'), 'term' => $Term];
+
+        return $Term;
+    }
+
+    protected static function findClosest()
     {
         if ($Term = static::getCurrent()) {
             return $Term;
@@ -132,8 +155,8 @@ class Term extends \VersionedRecord
     {
         $Term = static::getCurrent();
 
-        if ((time() - strtotime($Term->StartDate)) / (60 * 60 * 24) <= static::$reportingPeriod) {
-            $Term = $Term->getPreviousSibling();
+        if ((time() - strtotime((string) $Term->StartDate)) / (60 * 60 * 24) <= static::$reportingPeriod) {
+            return $Term->getPreviousSibling();
         }
 
         return $Term;
@@ -163,23 +186,21 @@ class Term extends \VersionedRecord
     {
         if ($Term = static::getByHandle($handle)) {
             return $Term;
-        } else {
-            return static::create([
-                'Title' => $handle
-                ,'Handle' => $handle
-            ], $save);
         }
+        return static::create([
+            'Title' => $handle
+            ,'Handle' => $handle
+        ], $save);
     }
 
     public static function getOrCreateByTitle($title, $save = false)
     {
         if ($Term = static::getByField('Title', $title)) {
             return $Term;
-        } else {
-            return static::create([
-                'Title' => $title
-            ], $save);
         }
+        return static::create([
+            'Title' => $title
+        ], $save);
     }
 
     public static function getClosestGraduationYear()
@@ -191,9 +212,20 @@ class Term extends \VersionedRecord
         return $Term->getGraduationYear();
     }
 
+    /**
+     * Seconds the "closest term" ID lists stay cached. Which term is closest
+     * moves with the calendar, so the keys are also scoped to the day.
+     */
+    public static $closestCacheTtl = 3600;
+
+    protected static function getClosestCacheKey($name)
+    {
+        return 'slate-terms/'.$name.'/'.date('Y-m-d');
+    }
+
     public static function getClosestConcurrentTermIDs($forceRefresh = false)
     {
-        $cacheKey = 'slate-terms/closest-concurrent-ids';
+        $cacheKey = static::getClosestCacheKey('closest-concurrent-ids');
 
         if (!$forceRefresh && false !== ($termIds = Cache::fetch($cacheKey))) {
             return $termIds;
@@ -201,18 +233,18 @@ class Term extends \VersionedRecord
 
         try {
             $termIds = static::getClosest()->getConcurrentTermIDs();
-        } catch (TableNotFoundException $e) {
+        } catch (\TableNotFoundException) {
             $termIds = [];
         }
 
-        Cache::store($cacheKey, $termIds);
+        Cache::store($cacheKey, $termIds, static::$closestCacheTtl);
 
         return $termIds;
     }
 
     public static function getClosestMasterContainedTermIDs($forceRefresh = false)
     {
-        $cacheKey = 'slate-terms/closest-master-contained-ids';
+        $cacheKey = static::getClosestCacheKey('closest-master-contained-ids');
 
         if (!$forceRefresh && false !== ($termIds = Cache::fetch($cacheKey))) {
             return $termIds;
@@ -220,11 +252,11 @@ class Term extends \VersionedRecord
 
         try {
             $termIds = static::getClosest()->getMaster()->getContainedTermIDs();
-        } catch (TableNotFoundException $e) {
+        } catch (\TableNotFoundException) {
             $termIds = [];
         }
 
-        Cache::store($cacheKey, $termIds);
+        Cache::store($cacheKey, $termIds, static::$closestCacheTtl);
 
         return $termIds;
     }
@@ -259,8 +291,8 @@ class Term extends \VersionedRecord
         parent::save($deep);
 
         // clear cache
-        Cache::delete('slate-terms/closest-master-contained-ids');
-        Cache::delete('slate-terms/closest-concurrent-ids');
+        Cache::delete(static::getClosestCacheKey('closest-master-contained-ids'));
+        Cache::delete(static::getClosestCacheKey('closest-concurrent-ids'));
     }
 
     public function getStartTimestamp()
@@ -277,8 +309,8 @@ class Term extends \VersionedRecord
         $time = strtotime($this->EndDate);
 
         // treat "empty" time component as end of day
-        if (date('H:i:s', $time) == '00:00:00') {
-            $time += 60*60*24-1;
+        if (date('H:i:s', $time) === '00:00:00') {
+            $time += 60 * 60 * 24 - 1;
         }
 
         return $time;
@@ -287,51 +319,51 @@ class Term extends \VersionedRecord
     public function getConcurrentTermIDs()
     {
         return DB::allValues(
-            'ID'
-            ,'SELECT ID FROM `%s` Term WHERE Term.Left <= %u AND Term.Right >= %u ORDER BY Term.Left DESC'
-            ,[static::$tableName, $this->Left, $this->Right]
+            'ID',
+            'SELECT ID FROM `%s` Term WHERE Term.Left <= %u AND Term.Right >= %u ORDER BY Term.Left DESC',
+            [static::$tableName, $this->Left, $this->Right]
         );
     }
 
     public function getContainedTermIDs()
     {
         return DB::allValues(
-            'ID'
-            ,'SELECT ID FROM `%s` Term WHERE Term.Left >= %u AND Term.Right <= %u ORDER BY Term.Left DESC'
-            ,[static::$tableName, $this->Left, $this->Right]
+            'ID',
+            'SELECT ID FROM `%s` Term WHERE Term.Left >= %u AND Term.Right <= %u ORDER BY Term.Left DESC',
+            [static::$tableName, $this->Left, $this->Right]
         );
     }
 
     public function getRelatedTermIDs()
     {
         return DB::allValues(
-            'ID'
-            ,'SELECT ID FROM `%1$s` Term WHERE (Term.Left >= %2$u AND Term.Right <= %3$u) OR (Term.Left <= %2$u AND Term.Right >= %3$u) ORDER BY Term.Left DESC'
-            ,[static::$tableName, $this->Left, $this->Right]
+            'ID',
+            'SELECT ID FROM `%1$s` Term WHERE (Term.Left >= %2$u AND Term.Right <= %3$u) OR (Term.Left <= %2$u AND Term.Right >= %3$u) ORDER BY Term.Left DESC',
+            [static::$tableName, $this->Left, $this->Right]
         );
     }
 
     public function getMaster()
     {
         return static::getByQuery(
-            'SELECT * FROM `%s` Term WHERE Term.Left <= %u AND Term.Right >= %u ORDER BY Term.Left ASC LIMIT 1'
-            ,[static::$tableName, $this->Left, $this->Right]
+            'SELECT * FROM `%s` Term WHERE Term.Left <= %u AND Term.Right >= %u ORDER BY Term.Left ASC LIMIT 1',
+            [static::$tableName, $this->Left, $this->Right]
         );
     }
 
     public function getPreviousSibling()
     {
         return static::getByQuery(
-            'SELECT * FROM `%s` Term WHERE Term.Right < %u AND Term.Right - Term.Left = %u ORDER BY Term.Right DESC LIMIT 1'
-            ,[static::$tableName, $this->Left, $this->Right - $this->Left]
+            'SELECT * FROM `%s` Term WHERE Term.Right < %u AND Term.Right - Term.Left = %u ORDER BY Term.Right DESC LIMIT 1',
+            [static::$tableName, $this->Left, $this->Right - $this->Left]
         );
     }
 
     public function getNextSibling()
     {
         return static::getByQuery(
-            'SELECT * FROM `%s` Term WHERE Term.Left > %u AND Term.Right - Term.Left = %u ORDER BY Term.Left ASC LIMIT 1'
-            ,[static::$tableName, $this->Right, $this->Right - $this->Left]
+            'SELECT * FROM `%s` Term WHERE Term.Left > %u AND Term.Right - Term.Left = %u ORDER BY Term.Left ASC LIMIT 1',
+            [static::$tableName, $this->Right, $this->Right - $this->Left]
         );
     }
 
@@ -347,12 +379,12 @@ class Term extends \VersionedRecord
         foreach ($regexTermArray as $regex => $term) {
             preg_match($regex, $this->Title, $matches);
 
-            if ($matches) {
+            if ($matches !== []) {
                 $fuzzyTitle = $matches[1];
 
-                if ($term == 'Quarter') {
+                if ($term === 'Quarter') {
                     $fuzzyTitle .= ' '.$matches[2];
-                } elseif ($term == 'Semester') {
+                } elseif ($term === 'Semester') {
                     $semester = $matches[2] == 1 ? '1st' : '2nd' ;
                     $fuzzyTitle .=  ' '.$semester.' Semester';
                 }
@@ -360,10 +392,11 @@ class Term extends \VersionedRecord
                 return $fuzzyTitle;
             }
         }
+        return null;
     }
 
     public function getGraduationYear()
     {
-        return (int)substr($this->getMaster()->EndDate, 0, 4);
+        return (int)substr((string) $this->getMaster()->EndDate, 0, 4);
     }
 }

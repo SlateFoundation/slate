@@ -2,7 +2,7 @@ Ext.define('SlateAdmin.controller.courses.Participants', {
     extend: 'Ext.app.Controller',
     requires: [
         'Ext.window.MessageBox',
-        'SlateAdmin.API'
+        'Slate.API'
     ],
 
 
@@ -23,12 +23,7 @@ Ext.define('SlateAdmin.controller.courses.Participants', {
     ],
 
     refs: {
-        participantsPanel: {
-            selector: 'courses-sections-details-participants',
-            autoCreate: true,
-
-            xtype: 'courses-sections-details-participants'
-        },
+        participantsPanel: 'courses-sections-details-participants',
         participantsGrid: 'courses-sections-details-participants grid',
         roleField: 'courses-sections-details-participants #roleField',
         personField: 'courses-sections-details-participants #personField'
@@ -36,9 +31,6 @@ Ext.define('SlateAdmin.controller.courses.Participants', {
 
 
     control: {
-        'courses-sections-manager #detailTabs': {
-            beforerender: 'onBeforeTabsRender'
-        },
         'courses-sections-details-participants': {
             sectionloaded: 'onSectionLoaded'
         },
@@ -64,17 +56,13 @@ Ext.define('SlateAdmin.controller.courses.Participants', {
 
 
     // event handlers
-    onBeforeTabsRender: function(detailTabs) {
-        detailTabs.add(this.getParticipantsPanel());
-    },
-
     onSectionLoaded: function(participantsPanel, section) {
         var me = this,
             participantsStore = me.getParticipantsGrid().getStore(),
             cohortsStore = me.getCoursesSectionCohortsStore();
 
         // configure proxy and load store
-        participantsStore.getProxy().setExtraParam('course_section', section.get('Code'))
+        participantsStore.getProxy().setExtraParam('course_section', section.get('Code'));
         participantsStore.load();
 
         // configure proxy url for cohort field

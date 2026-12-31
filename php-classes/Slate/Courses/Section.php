@@ -2,23 +2,20 @@
 
 namespace Slate\Courses;
 
+use Cache;
 use DB;
 use HandleBehavior;
 use DuplicateKeyException;
 use TableNotFoundException;
 use TagItem;
-
 use Emergence\People\IPerson;
 use Emergence\People\Person;
 use Emergence\People\User;
 use Emergence\Locations\Location;
 use Emergence\Connectors\Mapping;
 use Emergence\CMS\BlogPost;
-
 use Slate\Term;
 use Slate\Courses\SectionParticipant;
-
-
 
 class Section extends \VersionedRecord
 {
@@ -30,14 +27,18 @@ class Section extends \VersionedRecord
 
     // ActiveRecord configuration
     public static $tableName = 'course_sections';
+
+    // rows looked up by ID/handle are kept in the shared cache across
+    // requests; any write to the table through this instance retires them
+    public static $useCache = true;
     public static $singularNoun = 'course section';
     public static $pluralNoun = 'course sections';
     public static $collectionRoute = '/sections';
 
     // required for shared-table subclassing support
-    public static $rootClass = __CLASS__;
-    public static $defaultClass = __CLASS__;
-    public static $subClasses = [__CLASS__];
+    public static $rootClass = self::class;
+    public static $defaultClass = self::class;
+    public static $subClasses = [self::class];
 
     public static $searchConditions = [
         'Code' => [
@@ -186,12 +187,12 @@ class Section extends \VersionedRecord
         ,'Mappings' => [
             'type' => 'context-children'
             ,'class' => Mapping::class
-            ,'contextClass' => __CLASS__
+            ,'contextClass' => self::class
         ]
         ,'BlogPosts' => [
             'type' => 'one-many'
             ,'class' => BlogPost::class
-            ,'contextClass' => __CLASS__
+            ,'contextClass' => self::class
             ,'foreign' => 'ContextID'
         ]
       ];
@@ -215,8 +216,8 @@ class Section extends \VersionedRecord
     ];
 
     public static $sorters = [
-        'CourseTitle' => [__CLASS__, 'sortCourseTitle'],
-        'CurrentTerm' => [__CLASS__, 'sortCurrentTerm']
+        'CourseTitle' => [self::class, 'sortCourseTitle'],
+        'CurrentTerm' => [self::class, 'sortCurrentTerm']
     ];
 
 
@@ -230,7 +231,6 @@ class Section extends \VersionedRecord
         $tableAlias = static::getTableAlias();
         $sortedTermIds = DB::allValues(
             'ID',
-
             'SELECT ID '.
             '  FROM `%s` Term'.
             ' ORDER BY IF('.
@@ -251,7 +251,7 @@ class Section extends \VersionedRecord
 
         // ASC = current, future, past
         // DESC = past, future, current
-        return 'FIELD('.$tableAlias.'.TermID, '.join(', ', $sortedTermIds).') '.$dir;
+        return 'FIELD('.$tableAlias.'.TermID, '.implode(', ', $sortedTermIds).') '.$dir;
     }
 
     public function save($deep = true)
@@ -270,31 +270,59 @@ class Section extends \VersionedRecord
         parent::save($deep);
     }
 
+    /**
+     * Computed titles this request, by section ID, with what they were
+     * computed from
+     */
+    protected static $_computedTitles = [];
+
     public function getTitle()
     {
         if ($this->Title) {
             return $this->Title;
         }
 
+        // the computed title costs a course, teachers and schedule lookup,
+        // and a page can hold many instances of one section (one per blog
+        // post in it): compute it once per section per request, again only
+        // if its course or schedule changes or a table it reads is written
+        $sectionId = $this->getValue('ID');
+        $titleSource = [$this->getValue('CourseID'), $this->getValue('ScheduleID')];
+
+        foreach ([SectionParticipant::$tableName, Person::$tableName, Course::$tableName, Schedule::$tableName] as $table) {
+            $titleSource[] = DB::getWriteGeneration($table);
+        }
+
+        $cached = $sectionId !== null ? (static::$_computedTitles[$sectionId] ?? null) : null;
+
+        if ($cached === null || $cached['source'] !== $titleSource) {
+            $cached = [
+                'source' => $titleSource,
+                'title' => $this->buildTitle()
+            ];
+
+            if ($sectionId !== null) {
+                static::$_computedTitles[$sectionId] = $cached;
+            }
+        }
+
+        return $cached['title'];
+    }
+
+    protected function buildTitle()
+    {
         // start with course title
         $title = $this->Course->Title;
 
         // append teachers list
         $teachers = $this->Teachers;
 
-        if (count($teachers)) {
-            static $adviseesByTeacher = null;
-            if (!$adviseesByTeacher) {
-                $adviseesByTeacher = DB::valuesTable(
-                    'AdvisorID',
-                    'Advisees',
-                    'SELECT AdvisorID, COUNT(*) AS Advisees FROM people WHERE GraduationYear >= YEAR(CURRENT_DATE) - 1 GROUP BY AdvisorID'
-                );
-            }
+        if (count($teachers) > 0) {
+            $adviseesByTeacher = static::getAdviseeCounts();
 
             usort(
                 $teachers,
-                function (IPerson $Teacher1, IPerson $Teacher2) use ($adviseesByTeacher) {
+                function (IPerson $Teacher1, IPerson $Teacher2) use ($adviseesByTeacher): int {
                     $advisees1 = @$adviseesByTeacher[$Teacher1->ID];
                     $advisees2 = @$adviseesByTeacher[$Teacher2->ID];
 
@@ -312,9 +340,7 @@ class Section extends \VersionedRecord
             $title .= "\xC2\xA0\xC2\xB7 ".implode(
                 '/',
                 array_map(
-                    function (IPerson $Teacher) {
-                        return $Teacher->LastName;
-                    },
+                    fn (IPerson $Teacher) => $Teacher->LastName,
                     $teachers
                 )
             );
@@ -326,6 +352,38 @@ class Section extends \VersionedRecord
         }
 
         return $title;
+    }
+
+    /**
+     * Current advisee count by advisor ID (orders teachers in computed
+     * titles), kept for the request and, keyed to the people table's write
+     * generation, in the shared cache for a few minutes
+     *
+     * @return array<int,int>
+     */
+    public static function getAdviseeCounts()
+    {
+        static $adviseesByTeacher = null;
+
+        if ($adviseesByTeacher !== null) {
+            return $adviseesByTeacher;
+        }
+
+        $cacheKey = 'slate-sections/advisee-counts/'.date('Y').'/'.DB::getTableCacheGeneration(Person::$tableName);
+
+        if (is_array($cached = Cache::fetch($cacheKey))) {
+            return $adviseesByTeacher = $cached;
+        }
+
+        $adviseesByTeacher = DB::valuesTable(
+            'AdvisorID',
+            'Advisees',
+            'SELECT AdvisorID, COUNT(*) AS Advisees FROM people WHERE GraduationYear >= YEAR(CURRENT_DATE) - 1 GROUP BY AdvisorID'
+        );
+
+        Cache::store($cacheKey, $adviseesByTeacher, 300);
+
+        return $adviseesByTeacher;
     }
 
     public function getHandle()
@@ -343,11 +401,11 @@ class Section extends \VersionedRecord
         return static::getByField('Code', $code);
     }
 
-    public static function assignCourses($personID, $courses, $role='Student')
+    public static function assignCourses($personID, $courses, $role = 'Student')
     {
         $assignedCourses = [];
 
-        foreach ($courses AS $courseTitle) {
+        foreach ($courses as $courseTitle) {
             if (!$courseTitle) {
                 continue;
             }
@@ -371,21 +429,126 @@ class Section extends \VersionedRecord
 
         try {
             return SectionParticipant::create($participantData, true);
-        } catch (DuplicateKeyException $e) {
+        } catch (DuplicateKeyException) {
             return SectionParticipant::getByWhere($participantData);
         }
+    }
+
+    /**
+     * Active-student count primed by primeActiveStudentsCounts()
+     */
+    protected $_activeStudentsCount;
+
+    /**
+     * Number of active students (the size of `ActiveStudents`) without
+     * loading their records: from primeActiveStudentsCounts() when the
+     * listing primed it, else one COUNT query
+     */
+    public function getActiveStudentsCount()
+    {
+        if ($this->_activeStudentsCount === null) {
+            static::primeActiveStudentsCounts([$this]);
+        }
+
+        return $this->_activeStudentsCount;
+    }
+
+    /**
+     * Count the active students of every section in a list with one grouped
+     * query, counting exactly what `ActiveStudents` would load (current
+     * student enrollments whose person exists)
+     *
+     * @param Section[] $sections
+     */
+    public static function primeActiveStudentsCounts(array $sections)
+    {
+        $sectionsById = [];
+        foreach ($sections as $Section) {
+            if ($Section instanceof self && ($sectionId = (int) $Section->getValue('ID')) > 0) {
+                $sectionsById[$sectionId][] = $Section;
+            }
+        }
+
+        if ($sectionsById === []) {
+            return;
+        }
+
+        try {
+            $counts = DB::valuesTable(
+                'CourseSectionID',
+                'StudentsCount',
+                'SELECT Link.CourseSectionID, COUNT(*) AS StudentsCount'
+                .'  FROM `%s` Link'
+                .'  JOIN `%s` Related ON (Related.ID = Link.PersonID)'
+                .' WHERE Link.CourseSectionID IN (%s)'
+                .'   AND Link.Role = "Student"'
+                .'   AND (Link.StartDate IS NULL OR DATE(Link.StartDate) <= CURRENT_DATE)'
+                .'   AND (Link.EndDate IS NULL OR DATE(Link.EndDate) >= CURRENT_DATE)'
+                .' GROUP BY Link.CourseSectionID',
+                [
+                    SectionParticipant::$tableName,
+                    Person::$tableName,
+                    implode(',', array_keys($sectionsById))
+                ]
+            );
+        } catch (TableNotFoundException) {
+            $counts = [];
+        }
+
+        foreach ($sectionsById as $sectionId => $sectionInstances) {
+            foreach ($sectionInstances as $Section) {
+                $Section->_activeStudentsCount = (int) ($counts[$sectionId] ?? 0);
+            }
+        }
+    }
+
+    /**
+     * Load the `ActiveTeachers` of a list of sections in one query; each
+     * section's own `ActiveTeachers` then reads them without a query
+     *
+     * @param Section[] $sections
+     */
+    public static function prefetchActiveTeachers(array $sections)
+    {
+        static::prefetchRelated($sections, 'ActiveTeachers');
+    }
+
+    /**
+     * Load what a listing of sections renders (course and its department,
+     * term, location, schedule, teachers) for the whole list at once
+     *
+     * @param Section[] $sections
+     */
+    public static function prefetchForListing(array $sections)
+    {
+        static::prefetchTitles($sections);
+        static::prefetchRelated($sections, 'Term', 'Location', 'ActiveTeachers');
+
+        Course::prefetchRelated(array_values(array_filter(array_map(fn (Section $Section) => $Section->getValue('Course'), $sections), fn ($Course) => $Course instanceof Course)), 'Department');
+    }
+
+    /**
+     * Load what getTitle() reads (course, teachers, schedule) for a list of
+     * sections at once
+     *
+     * @param Section[] $sections
+     */
+    public static function prefetchTitles(array $sections)
+    {
+        static::prefetchRelated($sections, 'Course', 'Schedule', 'Teachers');
     }
 
     public function getStudentsCount()
     {
         try {
             return (int)DB::oneValue(
-                'SELECT COUNT(*) FROM `%s` WHERE CourseSectionID = %u AND Role = "Student"'
-                ,[
+                'SELECT COUNT(*) FROM `%s` WHERE CourseSectionID = %u AND Role = "Student"',
+                [
                     SectionParticipant::$tableName
                     ,$this->ID
-                ]);
-        } catch (TableNotFoundException $e) {
+                ]
+            );
+        } catch (TableNotFoundException) {
             return 0;
         }
     }
@@ -414,7 +577,7 @@ class Section extends \VersionedRecord
                 SectionParticipant::$tableName,
                 $this->ID
             ]);
-        } catch (\TableNotFoundException $e) {
+        } catch (\TableNotFoundException) {
             return [];
         }
     }
@@ -432,54 +595,52 @@ class Section extends \VersionedRecord
 
     public function findBlogPosts($conditions, $limit, $offset, $tag)
     {
-      $options = [
-        'limit' => $limit,
-        'offset' => $offset,
-        'calcFoundRows' => 'yes',
-        'conditions' => $conditions
-      ];
+        $options = [
+          'limit' => $limit,
+          'offset' => $offset,
+          'calcFoundRows' => 'yes',
+          'conditions' => $conditions
+        ];
 
-      if ($tag!=null) {
+        if ($tag != null) {
 
-          $tagItemIDs = DB::allValues(
-              'ContextID',
-              'SELECT ContextID FROM `tag_items` WHERE (`ContextClass` = "%s") AND (`TagID` = %u)',
-              [
-                  DB::escape(BlogPost::getStaticRootClass()),
-                  $tag->ID
-              ]
-          );
+            $tagItemIDs = DB::allValues(
+                'ContextID',
+                'SELECT ContextID FROM `tag_items` WHERE (`ContextClass` = "%s") AND (`TagID` = %u)',
+                [
+                    DB::escape(BlogPost::getStaticRootClass()),
+                    $tag->ID
+                ]
+            );
 
-          $options = array_merge_recursive($options, [
-              'conditions' => [
-                  'ID' => [
-                      'operator' => 'IN',
-                      'values' => count($tagItemIDs) ? $tagItemIDs : '0'
-                  ]
-              ]
-          ]);
-      }
+            $options = array_merge_recursive($options, [
+                'conditions' => [
+                    'ID' => [
+                        'operator' => 'IN',
+                        'values' => count($tagItemIDs) > 0 ? $tagItemIDs : '0'
+                    ]
+                ]
+            ]);
+        }
 
-      return BlogPost::getAllPublishedByContextObject($this, $options);
+        return BlogPost::getAllPublishedByContextObject($this, $options);
     }
 
     public function findLatestTeacherPost()
     {
-      $sectionTeacherIds = array_map(function($Teacher) {
-          return $Teacher->ID;
-      }, $this->ActiveTeachers);
+        $sectionTeacherIds = array_map(fn ($Teacher) => $Teacher->ID, $this->ActiveTeachers);
 
-      $latestTeacherPost = BlogPost::getAllPublishedByContextObject($this, array_merge_recursive([
-          'conditions' => [
-              'AuthorID' => [
-                  'operator' => 'IN',
-                  'values' => $sectionTeacherIds
-              ]
-          ],
-          'limit' => 1
-      ]));
+        $latestTeacherPost = BlogPost::getAllPublishedByContextObject($this, array_merge_recursive([
+            'conditions' => [
+                'AuthorID' => [
+                    'operator' => 'IN',
+                    'values' => $sectionTeacherIds
+                ]
+            ],
+            'limit' => 1
+        ]));
 
-      return count($latestTeacherPost) ? $latestTeacherPost[0] : null;
+        return count($latestTeacherPost) > 0 ? $latestTeacherPost[0] : null;
     }
 
     // search SQL generators
@@ -493,18 +654,18 @@ class Section extends \VersionedRecord
 
         try {
             $sectionIds = DB::allValues(
-                'CourseSectionID'
-                ,'SELECT CourseSectionID FROM `%s` Participant WHERE Participant.PersonID = %u AND Role = "Teacher"'
-                ,[
+                'CourseSectionID',
+                'SELECT CourseSectionID FROM `%s` Participant WHERE Participant.PersonID = %u AND Role = "Teacher"',
+                [
                     SectionParticipant::$tableName
                     ,$Teacher->ID
                 ]
             );
-        } catch (TableNotFoundException $e) {
+        } catch (TableNotFoundException) {
             return 'FALSE';
         }
 
-        if (!count($sectionIds)) {
+        if (count($sectionIds) === 0) {
             return 'FALSE';
         }
 
@@ -527,15 +688,15 @@ class Section extends \VersionedRecord
         }
 
         $courseIds = DB::allValues(
-            'ID'
-            ,'SELECT ID FROM `%s` Course WHERE Course.DepartmentID = %u'
-            ,[
+            'ID',
+            'SELECT ID FROM `%s` Course WHERE Course.DepartmentID = %u',
+            [
                 Course::$tableName
                 ,$Department->ID
             ]
         );
 
-        if (!count($courseIds)) {
+        if (count($courseIds) === 0) {
             return 'FALSE';
         }
 

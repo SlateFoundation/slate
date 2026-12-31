@@ -5,7 +5,10 @@ namespace Emergence\People;
 use DB;
 use HandleBehavior;
 use Emergence\Logger;
-
+use Slate\People\AccountLock\AccountLocker;
+use Slate\People\AccountLock\PreviousPasswordException;
+use Slate\People\PasswordRequirements;
+use Slate\People\UnacceptablePasswordException;
 
 class User extends Person implements IUser
 {
@@ -16,8 +19,8 @@ class User extends Person implements IUser
 
     public static $classLabel = 'User';
 
-    public static $defaultClass = __CLASS__;
-    public static $subClasses = [__CLASS__];
+    public static $defaultClass = self::class;
+    public static $subClasses = [self::class];
     public static $singularNoun = 'user';
     public static $pluralNoun = 'users';
 
@@ -73,7 +76,7 @@ class User extends Person implements IUser
     public static function __classLoaded()
     {
         // merge User classes into valid Person classes, but not again when child classes are loaded
-        if (get_called_class() == __CLASS__) {
+        if (static::class == self::class) {
             Person::$subClasses = static::$subClasses = array_merge(Person::$subClasses, static::$subClasses);
             self::$validators['AccountLevel']['choices'] = self::$fields['AccountLevel']['values'];
         }
@@ -145,13 +148,22 @@ class User extends Person implements IUser
     // enable login by email
     public static function getByLogin($username, $password)
     {
-        $User = static::getByUsername($username);
+        // a login must see the account as stored now (account level,
+        // password), not a cached copy
+        $User = static::withoutCache(fn () => static::getByUsername($username));
 
-        if ($User && is_a($User, __CLASS__) && $User->hasAccountLevel('User') && $User->verifyPassword($password)) {
-            return $User;
-        } else {
+        if (!$User instanceof self || !$User->hasAccountLevel('User')) {
             return null;
         }
+
+        // checked before the password, which may no longer be the owner's
+        if (AccountLocker::isLocked((int) $User->getValue('ID'))) {
+            AccountLocker::refuseLockedLogin((string) $username);
+
+            return null;
+        }
+
+        return $User->verifyPassword($password) ? $User : null;
     }
 
     public static function getByFullName($firstName, $lastName, array $conditions = ['AccountLevel' => ['operator' => '!=', 'value' => 'Disabled']])
@@ -176,7 +188,7 @@ class User extends Person implements IUser
         }
 
         // try configured fallback user finders
-        foreach (static::$fallbackUserFinders AS $index => $fallbackUserFinder) {
+        foreach (static::$fallbackUserFinders as $index => $fallbackUserFinder) {
             if (!$fallbackUserFinder) {
                 continue;
             }
@@ -196,25 +208,71 @@ class User extends Person implements IUser
 
     public function verifyPassword($password)
     {
-        if ($this->Password[0] == '$') {
-            return password_verify($password, $this->Password);
-        } elseif (SHA1($password) == $this->Password) {
-            $wasDirty = $this->isDirty;
-            $this->setClearPassword($password);
+        $storedPassword = $this->getStoredPassword();
 
+        if ($storedPassword[0] == '$') {
+            return password_verify((string) $password, (string) $storedPassword);
+        }
+        if (SHA1((string) $password) == $storedPassword) {
+            // same password, newer hash: not a change of password
+            $wasDirty = $this->isDirty;
+            $this->storeClearPassword($password);
             if (!$wasDirty) {
                 $this->save();
             }
-
             return true;
         }
 
         return false;
     }
 
-    public function setClearPassword($password)
+    /**
+     * The password hash to verify against: for a saved record whose
+     * password isn't being changed, read from the database, so a check never
+     * passes on a cached copy of a password that has since changed
+     */
+    protected function getStoredPassword()
     {
-        $this->Password = password_hash($password, PASSWORD_DEFAULT);
+        if ($this->getValue('isPhantom') || $this->isFieldDirty('Password')) {
+            return (string) $this->getValue('Password');
+        }
+
+        try {
+            $storedPassword = DB::oneValue(
+                'SELECT `%s` FROM `%s` WHERE `%s` = %u',
+                [static::_cn('Password'), static::$tableName, static::_cn('ID'), $this->getValue('ID')]
+            );
+        } catch (\TableNotFoundException) {
+            $storedPassword = false;
+        }
+
+        return is_string($storedPassword) ? $storedPassword : (string) $this->getValue('Password');
+    }
+
+    /**
+     * Set the password. Refuses one that does not meet the site's
+     * requirements, and one that an account has had before once it has been
+     * locked, whoever sets it.
+     *
+     * @throws UnacceptablePasswordException
+     *
+     * @see specs/behaviors/password-requirements.md
+     * @see specs/behaviors/account-lock.md#previous-passwords
+     */
+    public function setClearPassword(#[\SensitiveParameter] $password)
+    {
+        PasswordRequirements::check((string) $password);
+
+        if (!$this->getValue('isPhantom') && AccountLocker::isPreviousPassword($this, (string) $password)) {
+            throw new PreviousPasswordException();
+        }
+
+        $this->storeClearPassword($password);
+    }
+
+    protected function storeClearPassword(#[\SensitiveParameter] $password): void
+    {
+        $this->Password = password_hash((string) $password, PASSWORD_DEFAULT);
         $this->TemporaryPassword = null;
 
         if (is_callable(static::$onPasswordSet)) {
@@ -235,9 +293,8 @@ class User extends Person implements IUser
 
         if ($accountLevelIndex === false) {
             return false;
-        } else {
-            return ($this->AccountLevelNumeric >= $accountLevelIndex);
         }
+        return ($this->AccountLevelNumeric >= $accountLevelIndex);
     }
 
     public function getUniqueUsername($options = [])
@@ -269,12 +326,12 @@ class User extends Person implements IUser
                 if (is_callable($options['format'])) {
                     $username = call_user_func($options['format'], $this, $options);
                 } else {
-                    throw new Exception('Unknown format format.');
+                    throw new \Exception('Unknown format format.');
                 }
         }
 
         // use HandleBehavior to transform characters and guarantee uniqueness
-        return HandleBehavior::getUniqueHandle(get_called_class(), $username, $options);
+        return HandleBehavior::getUniqueHandle(static::class, $username, $options);
     }
 
     protected static function _getAccountLevelIndex($accountLevel)
@@ -284,11 +341,17 @@ class User extends Person implements IUser
 
     public static function generatePassword($length = 8)
     {
+        $requirements = PasswordRequirements::get();
+
+        if ($requirements !== null) {
+            $length = min(max($length, $requirements['minLength']), $requirements['maxLength'] ?? PHP_INT_MAX);
+        }
+
         $chars = ['2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'j', 'k', 'm', 'n', 'p', 'q', 'r', 's' ,'t', 'u', 'v', 'w', 'x', 'y', 'z'];
         $password = '';
 
-        for ($i=0; $i<$length; $i++) {
-            $password .= $chars[mt_rand(0, count($chars)-1)];
+        for ($i = 0; $i < $length; $i++) {
+            $password .= $chars[mt_rand(0, count($chars) - 1)];
         }
 
         return $password;

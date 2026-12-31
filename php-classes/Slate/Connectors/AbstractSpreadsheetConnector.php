@@ -9,11 +9,10 @@ use Emergence\Connectors\IJob;
 use Emergence\Connectors\Mapping;
 use Emergence\Connectors\Exceptions\RemoteRecordInvalid;
 use Emergence\Util\Capitalizer;
-
 use Exception;
 use Psr\Log\LogLevel;
-
 use Slate\People\Student;
+use Slate\People\UnacceptablePasswordException;
 use Emergence\People\User;
 use Emergence\People\IPerson;
 use Emergence\People\Groups\Group;
@@ -21,15 +20,14 @@ use Emergence\People\Groups\GroupMember;
 use Emergence\People\ContactPoint\Email;
 use Emergence\People\ContactPoint\Phone;
 use Emergence\People\ContactPoint\Postal;
-
 use Slate\Term;
 use Slate\Courses\Course;
 use Slate\Courses\Section;
 use Slate\Courses\SectionParticipant;
+use Slate\Courses\ParticipantRole;
 use Slate\Courses\Department;
 use Slate\Courses\Schedule;
 use Emergence\Locations\Location;
-
 
 class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreadsheetConnector
 {
@@ -51,7 +49,7 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
     public static $sectionMappingReferences = true;
 
     // location assignments
-    public static $sectionsRootLocation = null;
+    public static $sectionsRootLocation;
 
     // workflow callable overrides
     public static $sectionTitleFormatter;
@@ -199,8 +197,8 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
         $config['matchFullNames'] = !empty($requestData['matchFullNames']);
         $config['autoAssignEmail'] = !empty($requestData['autoAssignEmail']);
         $config['clearGroups'] = !empty($requestData['clearGroups']);
-        $config['masterTerm'] = !empty($requestData['masterTerm']) ? $requestData['masterTerm'] : null;
-        $config['enrollmentDivider'] = !empty($requestData['enrollmentDivider']) ? $requestData['enrollmentDivider'] : null;
+        $config['masterTerm'] = empty($requestData['masterTerm']) ? null : $requestData['masterTerm'];
+        $config['enrollmentDivider'] = empty($requestData['enrollmentDivider']) ? null : $requestData['enrollmentDivider'];
 
         return $config;
     }
@@ -209,7 +207,7 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
     {
         // create extended Slate Job
         return Job::create([
-            'Connector' => get_called_class(),
+            'Connector' => static::class,
             'Config' => $config
         ]);
     }
@@ -257,15 +255,13 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
             $Record = null;
             $Mapping = null;
 
-            if (!empty($row['ForeignKey'])) {
-                if ($Mapping = static::_getPersonMapping($row['ForeignKey'])) {
-                    $Record = $Mapping->Context;
-                }
+            if (!empty($row['ForeignKey']) && $Mapping = static::_getPersonMapping($row['ForeignKey'])) {
+                $Record = $Mapping->Context;
             }
 
 
             if (!$Record) {
-                 $Record = static::_getPerson($Job, $row);
+                $Record = static::_getPerson($Job, $row);
             }
 
 
@@ -643,7 +639,7 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
 
 
             // add teacher
-            foreach ($teachers AS $Teacher) {
+            foreach ($teachers as $Teacher) {
                 $Participant = static::_getOrCreateParticipant($Record, $Teacher, ['Role' => 'Teacher'], $pretend);
                 $logEntry = static::_logParticipant($Job, $Participant);
 
@@ -767,7 +763,7 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
                 }
 
                 if (isset($row['EndDate'])) {
-                   if (!$row['EndDate']) {
+                    if (!$row['EndDate']) {
                         $participantData['EndDate'] = null;
                     } elseif (!$participantData['EndDate'] = strtotime($row['EndDate'])) {
                         $results['failed']['invalid-end-date']++;
@@ -784,7 +780,7 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
                 if (!$Job->Config['enrollmentDivider']) {
                     $sectionIdentifiers = [$sectionIdentifier];
                 } else {
-                    $sectionIdentifiers = explode($Job->Config['enrollmentDivider'], $sectionIdentifier);
+                    $sectionIdentifiers = explode($Job->Config['enrollmentDivider'], (string) $sectionIdentifier);
                 }
 
                 foreach ($sectionIdentifiers as $sectionIdentifier) {
@@ -827,6 +823,17 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
 
                     // save and log participant
                     $Participant = static::_getOrCreateParticipant($Section, $Student, $participantData, $pretend);
+
+                    if ($Participant->getValue('Role') !== $participantData['Role']) {
+                        $results['enrollments-role-kept']++;
+                        $Job->notice('Kept existing role {role} for user {user} in section {section} instead of lowering it to {importedRole}', [
+                            'role' => $Participant->getValue('Role'),
+                            'user' => $Student->getTitle(),
+                            'section' => $Section->getTitle(),
+                            'importedRole' => $participantData['Role']
+                        ]);
+                    }
+
                     $logEntry = static::_logParticipant($Job, $Participant);
 
                     if (!$pretend) {
@@ -839,7 +846,10 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
                         $results['enrollments-updated']++;
                     }
 
-                    // record enrollment in cache for pruning phase
+                    // record enrollment in cache for pruning phase; a participant
+                    // whose higher role was kept is recorded too, which marks the
+                    // section as listed by the sheet but never exposes them to
+                    // pruning, which only removes participants with role Student
                     $studentsBySection[$Section->ID][] = $Student->ID;
                 }
             }
@@ -847,7 +857,7 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
 
 
         // scan current roster for students to remove
-        foreach ($studentsBySection AS $sectionId => $studentIds) {
+        foreach ($studentsBySection as $sectionId => $studentIds) {
             $enrolledStudentIds = DB::allValues(
                 'PersonID',
                 'SELECT PersonID FROM `%s` WHERE CourseSectionID = %u AND Role = "Student"',
@@ -873,7 +883,7 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
 
                 $results['enrollments-removed'] += count($removeStudentIds);
 
-                foreach ($removeStudentIds AS $studentId) {
+                foreach ($removeStudentIds as $studentId) {
                     $Job->info('Removed user {user} from section {section} with role Student', [
                         'user' => User::getByID($studentId)->getTitle(),
                         'section' => Section::getByID($sectionId)->getTitle()
@@ -1033,9 +1043,9 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
     {
         $Mapping = static::_getPersonMapping($foreignKey);
 
-            if ($Mapping) {
-                return $Mapping->Context;
-            }
+        if ($Mapping) {
+            return $Mapping->Context;
+        }
 
         return null;
     }
@@ -1068,8 +1078,8 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
             }
 
             // check if the domain matches the user email domain and try a username lookup
-            list($emailLocal, $emailDomain) = explode('@', $row['Email'], 2);
-            if (strcasecmp($emailDomain, Slate::$userEmailDomain) == 0 && ($User = User::getByUsername($emailLocal))) {
+            [$emailLocal, $emailDomain] = explode('@', $row['Email'], 2);
+            if (strcasecmp($emailDomain, (string) Slate::$userEmailDomain) === 0 && ($User = User::getByUsername($emailLocal))) {
                 return $User;
             }
         }
@@ -1095,9 +1105,7 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
         $currentGraduationYear = $Job->getGraduationYear();
 
         $autoCapitalize = $Job->Config['autoCapitalize'];
-        $_formatPronoun = function($string, $familyName = false) use ($autoCapitalize) {
-            return $autoCapitalize ? Capitalizer::capitalizePronoun($string, $familyName) : $string;
-        };
+        $_formatPronoun = (fn ($string, $familyName = false) => $autoCapitalize ? Capitalizer::capitalizePronoun($string, $familyName) : $string);
 
 
         // apply name
@@ -1136,8 +1144,17 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
                 )
             )
         ) {
-            $User->setClearPassword($row['Password']);
-            $results['password-updated']++;
+            // a password that is refused must not hold up the rest of the row
+            try {
+                $User->setClearPassword($row['Password']);
+                $results['password-updated']++;
+            } catch (UnacceptablePasswordException $e) {
+                $results['password-refused']++;
+                $Job->warning('Did not use the password in the import for {username}: {reason}', [
+                    'username' => $User->getValue('isPhantom') === true ? $User->getValue('FullName') : $User->getHandle(),
+                    'reason' => $e->getMessage()
+                ]);
+            }
         }
 
 
@@ -1168,6 +1185,15 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
         if (!empty($row['GraduationYear'])) {
             $User->GraduationYear = $importedGraduationYear = $row['GraduationYear'];
         } elseif (!empty($row['Grade'])) {
+            if (!is_numeric($row['Grade'])) {
+                throw new RemoteRecordInvalid(
+                    'grade-not-numeric',
+                    sprintf('Grade "%s" is not a number, so no graduation year can be computed for user %s', $row['Grade'], $User->getTitle()),
+                    $row,
+                    $row['Grade']
+                );
+            }
+
             $User->GraduationYear = $importedGraduationYear = $currentGraduationYear + (12 - $row['Grade']);
         }
 
@@ -1271,14 +1297,12 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
 
         if ($User->PrimaryEmail) {
             $logEntry = $Job->logRecordDelta($User->PrimaryEmail, [
-                'messageRenderer' => function($logEntry) use ($User) {
-                    return sprintf(
-                        '%s user %s primary email to %s',
-                        $logEntry['action'] == 'create' ? 'Setting' : 'Changing',
-                        $User->getTitle(),
-                        $logEntry['record']->toString()
-                    );
-                }
+                'messageRenderer' => fn ($logEntry) => sprintf(
+                    '%s user %s primary email to %s',
+                    $logEntry['action'] == 'create' ? 'Setting' : 'Changing',
+                    $User->getTitle(),
+                    $logEntry['record']->toString()
+                )
             ]);
 
             if ($logEntry) {
@@ -1357,7 +1381,8 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
                         'Student does not have school set',
                         $row
                     );
-                } elseif (empty($rootGroupHandle[$row['School']])) {
+                }
+                if (empty($rootGroupHandle[$row['School']])) {
                     throw new RemoteRecordInvalid(
                         'student-school-not-found',
                         sprintf('Student school "%s" does not exist', $row['School']),
@@ -1365,7 +1390,6 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
                         $row['School']
                     );
                 }
-
                 $rootGroupHandle = $rootGroupHandle[$row['School']];
             }
 
@@ -1432,7 +1456,8 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
                         'Student does not have school set',
                         $row
                     );
-                } elseif (empty($groupHandle[$row['School']])) {
+                }
+                if (empty($groupHandle[$row['School']])) {
                     throw new RemoteRecordInvalid(
                         'staff-school-not-found',
                         sprintf('Student school "%s" does not exist', $row['School']),
@@ -1440,7 +1465,6 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
                         $row['School']
                     );
                 }
-
                 $groupHandle = $groupHandle[$row['School']];
             }
 
@@ -1458,7 +1482,7 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
         if ($Group) {
             // check if user is already in the determined primary group or a subgroup of it
             $foundGroup = null;
-            foreach ($User->Groups AS $currentGroup) {
+            foreach ($User->Groups as $currentGroup) {
                 if ($currentGroup->Left >= $Group->Left && $currentGroup->Right <= $Group->Right) {
                     $foundGroup = $currentGroup;
                     break;
@@ -1519,9 +1543,7 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
                 'AdvisorID' => 'Advisor'
             ],
             'valueRenderers' => [
-                'AdvisorID' => function($advisorId) {
-                    return $advisorId ? User::getByID($advisorId)->getTitle() : null;
-                }
+                'AdvisorID' => fn ($advisorId) => $advisorId ? User::getByID($advisorId)->getTitle() : null
             ]
         ];
     }
@@ -1596,7 +1618,8 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
     {
         if (is_callable(static::$getSectionTerm)) {
             return call_user_func(static::$getSectionTerm, $Job, $MasterTerm, $Section, $row);
-        } else if (empty($row['Term'])) {
+        }
+        if (empty($row['Term'])) {
             return null;
         }
 
@@ -1619,10 +1642,10 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
         }
 
         if (!$Course = Course::getByCode($row['CourseCode'])) {
-            $Course = Course::create([
+            return Course::create([
                 'Code' => $row['CourseCode'],
                 'Title' => $row['CourseTitle'] ?: $row['CourseCode'],
-                'Department' => !empty($row['DepartmentTitle']) ? Department::getOrCreateByTitle($row['DepartmentTitle']) : null
+                'Department' => empty($row['DepartmentTitle']) ? null : Department::getOrCreateByTitle($row['DepartmentTitle'])
             ]);
         }
 
@@ -1703,6 +1726,9 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
                 'Section' => $Section,
                 'Person' => $User
             ]);
+        } elseif (isset($data['Role'])) {
+            // an import never lowers a role: keep an existing role that outranks the imported one
+            $data['Role'] = ParticipantRole::resolveImported($Participant->getValue('Role'), $data['Role']);
         }
 
         $Participant->setFields($data);
@@ -1713,16 +1739,15 @@ class AbstractSpreadsheetConnector extends \Emergence\Connectors\AbstractSpreads
     protected static function _logParticipant(IJob $Job, SectionParticipant $Participant)
     {
         return $Job->logRecordDelta($Participant, [
-            'messageRenderer' => function($logEntry) {
+            'messageRenderer' => function ($logEntry): string {
                 $User = $logEntry['record']->Person;
                 $Section = $logEntry['record']->Section;
                 $Role = $logEntry['record']->Role;
 
                 if ($logEntry['action'] == 'create') {
                     return sprintf('Adding user %s to section %s with role %s', $User->getTitle(), $Section->getTitle(), $Role);
-                } else {
-                    return sprintf('Updated user %s in section %s with role %s', $User->getTitle(), $Section->getTitle(), $Role);
                 }
+                return sprintf('Updated user %s in section %s with role %s', $User->getTitle(), $Section->getTitle(), $Role);
             }
         ]);
     }

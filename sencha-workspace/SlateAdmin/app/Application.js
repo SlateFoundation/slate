@@ -1,11 +1,10 @@
-/*jslint browser: true, undef: true, laxcomma:true *//*global Ext*/
 /**
  * The Main Application definition
  */
 Ext.define('SlateAdmin.Application', {
     extend: 'Ext.app.Application',
     requires: [
-        'SlateAdmin.API',
+        'Slate.API',
 
         // Jarvus enhancements
         'Jarvus.override.data.RequireLoadedStores',
@@ -19,13 +18,13 @@ Ext.define('SlateAdmin.Application', {
      * @cfg {String} name="SlateAdmin"
      */
     name: 'SlateAdmin',
-    //suspendLayoutUntilInitialRoute: true, // TODO: find a way to achive this optimization with the built-in routing of ExtJS 5
 
     controllers: [
         'Viewport',
-        'Login',
 
         'People',
+        'people.Search',
+        'people.Export',
         'people.Invite',
         'people.Profile',
         'people.Courses',
@@ -35,6 +34,10 @@ Ext.define('SlateAdmin.Application', {
         'Courses',
         'courses.Profile',
         'courses.Participants',
+
+        'MergeQueue',
+        'mergequeue.Compare',
+        'mergequeue.Actions',
 
         'Settings',
         'settings.Groups',

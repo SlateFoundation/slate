@@ -5,6 +5,10 @@ on:
     branches: [ 'releases/v*' ]
     types: [ closed ]
 
+permissions:
+  contents: write # create the tag and release
+  actions: write # start the workflows in dispatch-workflows
+
 jobs:
   release-publish:
 
@@ -13,4 +17,10 @@ jobs:
 
     - uses: JarvusInnovations/infra-components@channels/github-actions/release-publish/latest
       with:
-        github-token: ${{ secrets.BOT_GITHUB_TOKEN }}
+        # While BOT_GITHUB_TOKEN exists, its tag push starts the tag workflows and
+        # nothing is dispatched. Without it the built-in token creates the release,
+        # GitHub starts nothing, and the action dispatches these at the new tag
+        github-token: ${{ secrets.BOT_GITHUB_TOKEN || github.token }}
+        dispatch-workflows: |
+          holo.yml
+          container-publish.yml

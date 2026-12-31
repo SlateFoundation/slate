@@ -11,6 +11,10 @@ class Department extends \VersionedRecord
 
     // ActiveRecord configuration
     public static $tableName = 'course_departments';
+
+    // rows looked up by ID/handle are kept in the shared cache across
+    // requests; any write to the table through this instance retires them
+    public static $useCache = true;
     public static $singularNoun = 'course department';
     public static $pluralNoun = 'course departments';
     public static $collectionRoute = '/departments';
@@ -49,7 +53,7 @@ class Department extends \VersionedRecord
     public static $relationships = [
         'Courses' => [
             'type' => 'one-many'
-            ,'class' => 'Slate\\Courses\\Course'
+            ,'class' => \Slate\Courses\Course::class
             ,'foreign' => 'DepartmentID'
         ]
     ];
@@ -59,11 +63,10 @@ class Department extends \VersionedRecord
     {
         if ($Department = static::getByField('Title', $title)) {
             return $Department;
-        } else {
-            return static::create([
-                'Title' => $title
-            ], $save);
         }
+        return static::create([
+            'Title' => $title
+        ], $save);
     }
 
     public function validate($deep = true)

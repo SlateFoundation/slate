@@ -1,8 +1,7 @@
-/*jslint browser: true, undef: true *//*global Ext*/
 Ext.define('SlateAdmin.store.people.AccountLevels', {
     extend: 'Ext.data.Store',
     requires: [
-        'SlateAdmin.proxy.API'
+        'Slate.proxy.API'
     ],
 
     idProperty: 'value',
@@ -12,7 +11,7 @@ Ext.define('SlateAdmin.store.people.AccountLevels', {
     }],
 
     proxy: {
-        type: 'slateapi',
+        type: 'slate-api',
         url: '/people/*account-levels',
         reader: {
             type: 'json',
@@ -20,7 +19,7 @@ Ext.define('SlateAdmin.store.people.AccountLevels', {
                 return Ext.Array.map(data.data, function(value) {
                     return {
                         value: value
-                    }
+                    };
                 });
             }
         }

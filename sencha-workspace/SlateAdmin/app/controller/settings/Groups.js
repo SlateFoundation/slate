@@ -1,9 +1,14 @@
-/*jslint browser: true, undef: true *//*global Ext*/
 Ext.define('SlateAdmin.controller.settings.Groups', {
-    extend: 'Ext.app.Controller',
+    extend: 'SlateAdmin.controller.settings.AbstractTreeManagerController',
 
 
     // controller config
+    managerRoute: 'settings/groups',
+    managerTitle: 'Groups — Settings',
+    loadingMessage: 'Loading groups&hellip;',
+    deleteConfirmTitle: 'Deleting Group',
+    deleteConfirmMessage: 'Are you sure you want to delete this group?',
+
     views: [
         'groups.Manager'
     ],
@@ -31,8 +36,8 @@ Ext.define('SlateAdmin.controller.settings.Groups', {
             activate: 'onManagerPanelActivate',
             edit: 'onCellEditorEdit',
             browsemembersclick: 'onBrowseMembersClick',
-            createsubgroupclick: 'onCreateSubgroupClick',
-            deletegroupclick: 'onDeleteClick'
+            createsubgroupclick: 'onCreateChildClick',
+            deletegroupclick: 'onDeleteRecordClick'
         },
         'groups-manager button[action=create-organization]': {
             click: 'onCreateClick'
@@ -49,89 +54,23 @@ Ext.define('SlateAdmin.controller.settings.Groups', {
     },
 
 
-    // route handlers
-    showManager: function() {
-        var me = this,
-            navPanel = me.getSettingsNavPanel();
-
-        Ext.suspendLayouts();
-
-        Ext.util.History.suspendState();
-        navPanel.setActiveLink('settings/groups');
-        navPanel.expand();
-        Ext.util.History.resumeState(false); // false to discard any changes to state
-
-        me.application.getController('Viewport').loadCard(me.getManagerPanel());
-
-        Ext.resumeLayouts(true);
-    },
-
-
     // event handlers
-    onManagerPanelActivate: function(managerPanel) {
+    onManagerPanelActivate: function() {
         this.getPeopleGroupsStore().loadIfDirty();
-        Ext.util.History.pushState('settings/groups', 'Groups &mdash; Settings');
+        this.syncManagerState();
     },
 
-    onCreateClick: function() {
-        var me = this,
-            managerPanel = me.getManagerPanel(),
-            record = managerPanel.getRootNode().insertChild(0, {
-                Class: 'Emergence\\People\\Groups\\Organization',
-                leaf: true
-            });
-
-        managerPanel.getPlugin('cellediting').startEdit(record, 0);
-    },
-
-    onCreateSubgroupClick: function(managerPanel, parentRecord) {
-        var managerPanel = this.getManagerPanel(),
-            cellEditing = managerPanel.getPlugin('cellediting'),
-            location = parentRecord.insertChild(0, {
-                Class: 'Emergence\\People\\Groups\\Group',
-                ParentID: parentRecord.getId(),
-                leaf: true
-            });
-
-        managerPanel.expandRecord(parentRecord, function() {
-            Ext.defer(cellEditing.startEdit, 50, cellEditing, [location, 0]);
-        });
-    },
-
-    onCellEditorEdit: function(editor, e) {
-        var record = e.record;
-
-        if (record.isValid()) {
-            record.save();
-        }
+    onBrowseMembersClick: function(grid, record) {
+        this.redirectTo(['people', 'search', 'group:' + record.get('Handle')]);
     },
 
 
-    onDeleteClick: function(grid, record) {
-        var parentNode = record.parentNode;
-
-        grid.setSelection(record);
-
-        Ext.Msg.confirm('Deleting Group', 'Are you sure you want to delete this group?', function(btn) {
-            if (btn == 'yes') {
-                record.erase({
-                    success: function() {
-                        parentNode.set('leaf', 0 == parentNode.childNodes.length);
-                    }
-                });
-            }
-        });
-    },
-
-    onBrowseMembersClick: function(grid,rec) {
-        Ext.util.History.pushState(['people', 'search', 'group:' + rec.get('Handle')]);
-    },
-
-    onBeforeStoreLoad: function() {
-        this.getManagerPanel().setLoading('Loading groups&hellip;');
-    },
-
-    onStoreLoad: function() {
-        this.getManagerPanel().setLoading(false);
+    // controller methods
+    buildNodeData: function(parentRecord) {
+        return {
+            Class: parentRecord
+                ? 'Emergence\\People\\Groups\\Group'
+                : 'Emergence\\People\\Groups\\Organization'
+        };
     }
 });

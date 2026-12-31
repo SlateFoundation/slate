@@ -1,0 +1,28 @@
+includes:
+    - vendor/phpstan/phpstan-deprecation-rules/rules.neon
+    - vendor/phpstan/phpstan-strict-rules/rules.neon
+    - phpstan-baseline.neon
+
+parameters:
+    level: 5
+    phpVersion: 80300
+    paths:
+        - php-classes
+    # framework layers Slate is hologit-composed against; run
+    # script/fetch-analysis-context to populate. Symbols only -- these
+    # directories are never analyzed or reported on (they carry their own
+    # quality gates).
+    scanDirectories:
+        - .analysis-context/skeleton-v3/php-classes
+        - .analysis-context/skeleton-v3/vendor/emergence/php-core/src
+        - .analysis-context/skeleton-v3/vendor/emergence/php-core/src-compat
+        # psr/log >= 2 ships src/ (1.x shipped Psr/)
+        - .analysis-context/skeleton-v3/vendor/psr/log/src
+        - .analysis-context/layer-events/php-classes
+        - .analysis-context/emergence-saml2/php-classes
+        - .analysis-context/dwoo/lib
+    treatPhpDocTypesAsCertain: false
+    # analysis-only declarations for framework classes whose API PHPStan
+    # cannot see (e.g. __callStatic facades); never loaded at run time
+    stubFiles:
+        - phpstan-stubs/Mailer.stub

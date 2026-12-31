@@ -1,10 +1,9 @@
-/*jslint browser: true, undef: true, white: false, laxbreak: true *//*global Ext,Slate*/
 Ext.define('SlateAdmin.view.people.details.progress.Previewer',{
     extend: 'Ext.window.Window',
     xtype: 'people-details-progress-previewer',
     requires: [
-        /* global SlateAdmin */
-        'SlateAdmin.API',
+        /* globals Slate */
+        'Slate.API',
         'SlateAdmin.widget.PrintPreview'
     ],
 
@@ -53,7 +52,7 @@ Ext.define('SlateAdmin.view.people.details.progress.Previewer',{
             msg: 'Loading '+noun+'&hellip;'
         });
 
-        this.setUrl(SlateAdmin.API.buildUrl(report.getUrl()));
+        this.setUrl(Slate.API.buildUrl(report.getUrl()));
     },
 
     updateUrl: function(url) {
